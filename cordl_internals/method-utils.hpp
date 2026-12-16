@@ -4,7 +4,7 @@
 #include "internal.hpp"
 #include "exceptions.hpp"
 
-#include "beatsaber-hook/shared/members.hpp"
+#include "beatsaber-hook/members.hpp"
 #include "il2cpp-tabledefs.h"
 
 #include <type_traits>
@@ -141,6 +141,17 @@ template <typename TOut = void, typename T, typename... TArgs> CORDL_HIDDEN TOut
   }
 #endif
   return ::i2c::run_method<TOut>(std::forward<T>(instance), method, std::forward<TArgs>(params)...);
+}
+
+/// @brief gets the value out of an i2c::result, or throws with the reason it failed
+template <typename T>
+CORDL_HIDDEN ::i2c::remove_result_t<T> unwrap_result(T result) {
+  if constexpr (::i2c::is_result_v<T>) {
+    if (!result) throw ::i2c::trace_exception(std::move(result).error());
+    return *result;
+  } else {
+    return result;
+  }
 }
 } // namespace cordl_internals
 } // end anonymous namespace
