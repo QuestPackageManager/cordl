@@ -26,22 +26,14 @@ struct SharedGenericInvocation {
   MethodInfo const* method;
   void* object;
   void* result;
-  std::size_t value_size;
 };
 
-// Invoker for the void boundary method below. `object` carries the
-// SharedGenericInvocation. Check the return buffer matches the type's value
-// size, then run the method's real invoker, which writes the return value
-// straight into that buffer. methodPointer is forwarded unchanged, including
-// when it is null.
+// Invoker for the void boundary method below: runs the method's real invoker,
+// which writes the return value into our buffer. methodPointer is forwarded
+// unchanged, including when it is null.
 CORDL_HIDDEN inline void InvokeSharedGeneric(Il2CppMethodPointer, MethodInfo const*, void* object, void** arguments, void*) {
   // The invoker ABI passes our context through the void* object parameter.
   auto& call = *static_cast<SharedGenericInvocation*>(object);
-  // Reject a layout mismatch: the return type's value size must equal sizeof(TOut).
-  auto* klass = ::i2c::functions::class_from_il2cpp_type(call.method->return_type);
-  if (std::cmp_not_equal(::i2c::functions::class_value_size(klass, nullptr), call.value_size)) {
-    throw ::i2c::trace_exception("Return type size does not match");
-  }
   call.method->invoker_method(call.method->methodPointer, call.method, call.object, arguments, call.result);
 }
 
@@ -50,12 +42,17 @@ template <typename TOut, typename T, typename... TArgs> CORDL_HIDDEN TOut RunSha
   if (!method->invoker_method || (!method->methodPointer && !method->virtualMethodPointer)) {
     return ::i2c::result_or_throw<TOut>("Method pointer or shared invoker cannot be null");
   }
+  // Reject a layout mismatch: the return type's value size must equal sizeof(TOut).
+  auto* klass = ::i2c::functions::class_from_il2cpp_type(method->return_type);
+  if (std::cmp_not_equal(::i2c::functions::class_value_size(klass, nullptr), sizeof(TOut))) {
+    return ::i2c::result_or_throw<TOut>("Return type size does not match");
+  }
   void* object = method->flags & METHOD_ATTRIBUTE_STATIC ? nullptr : ::i2c::to_object<false>(instance);
   std::array<void*, sizeof...(TArgs)> arguments{ ::i2c::to_object<false>(params)... };
   // Raw buffer the invoker writes the return value into; alignas(TOut) aligns it
   // like a real TOut so the bit_cast below is valid.
   alignas(TOut) std::array<std::byte, sizeof(TOut)> result{};
-  SharedGenericInvocation call{ method, object, result.data(), sizeof(TOut) };
+  SharedGenericInvocation call{ method, object, result.data() };
 
   // Invoke through a boundary method that returns void, so the result is not
   // boxed. Going through runtime_invoke keeps managed exception handling and
@@ -71,7 +68,7 @@ template <typename TOut, typename T, typename... TArgs> CORDL_HIDDEN TOut RunSha
   Il2CppException* exception = nullptr;
   ::i2c::functions::runtime_invoke(&boundary, &call, arguments.data(), &exception);
   if (exception) {
-    throw ::i2c::trace_exception(fmt::format("Method: {} failed with an exception: {}", method->name, ::i2c::exception_to_string(exception)));
+    return ::i2c::result_or_throw<TOut>(fmt::format("Method: {} failed with an exception: {}", method->name, ::i2c::exception_to_string(exception)));
   }
   // Reinterpret the filled byte buffer as TOut, copying the bytes out.
   return std::bit_cast<TOut>(result);
