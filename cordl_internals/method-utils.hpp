@@ -28,17 +28,21 @@ struct SharedGenericInvocation {
   std::size_t value_size;
 };
 
+CORDL_HIDDEN inline void ThrowIfException(Il2CppException* exception, MethodInfo const* method) {
+  if (exception) {
+    ::i2c::result_or_throw<void>(fmt::format("Method: {} failed with an exception: {}", method->name, ::i2c::exception_to_string(exception)));
+  }
+}
+
 // The invoker adapts fully shared signatures, including variable-sized values.
 // Keep the original MethodInfo: Unity's redirect also uses private metadata
 // following it. Forward methodPointer even when null; substituting the virtual
 // entry can select an adjustor thunk that expects a boxed receiver.
 CORDL_HIDDEN inline void InvokeSharedGeneric(Il2CppMethodPointer, MethodInfo const*, void* object, void** arguments, void*) {
   auto& call = *static_cast<SharedGenericInvocation*>(object);
-  if (call.value_size) {
-    auto* klass = ::i2c::functions::class_from_il2cpp_type(call.method->return_type);
-    if (static_cast<std::size_t>(::i2c::functions::class_value_size(klass, nullptr)) != call.value_size) {
-      ::i2c::result_or_throw<void>("Return type size does not match");
-    }
+  auto* klass = ::i2c::functions::class_from_il2cpp_type(call.method->return_type);
+  if (static_cast<std::size_t>(::i2c::functions::class_value_size(klass, nullptr)) != call.value_size) {
+    ::i2c::result_or_throw<void>("Return type size does not match");
   }
   call.method->invoker_method(call.method->methodPointer, call.method, call.object, arguments, call.result);
 }
@@ -51,26 +55,23 @@ template <typename TOut, typename T, typename... TArgs> CORDL_HIDDEN TOut RunSha
   // As in run_method(MethodInfo*), lookup has already checked the signature.
   void* object = method->flags & METHOD_ATTRIBUTE_STATIC ? nullptr : ::i2c::to_object<false>(instance);
   std::array<void*, sizeof...(TArgs)> arguments{ ::i2c::to_object<false>(params)... };
-  auto invoke = [&](void* result, std::size_t value_size = 0) {
-    SharedGenericInvocation call{ method, object, result, value_size };
-    // Retain IL2CPP's exception boundary and static class initialization. A void
-    // trampoline lets the real invoker write to our result buffer without
-    // runtime_invoke boxing its return. A mod-side catch of the runtime's C++
-    // exception wrapper is not portable across the two shared libraries.
-    MethodInfo boundary{};
-    boundary.name = method->name;
-    boundary.klass = method->klass;
-    boundary.flags = method->flags & METHOD_ATTRIBUTE_STATIC;
-    boundary.return_type = ::i2c::type_of<void>();
-    boundary.invoker_method = &InvokeSharedGeneric;
-    Il2CppException* exception = nullptr;
-    ::i2c::functions::runtime_invoke(&boundary, &call, arguments.data(), &exception);
-    if (exception) {
-      ::i2c::result_or_throw<void>(fmt::format("Method: {} failed with an exception: {}", method->name, ::i2c::exception_to_string(exception)));
-    }
-  };
   alignas(TOut) std::array<std::byte, sizeof(TOut)> result{};
-  invoke(result.data(), sizeof(TOut));
+  SharedGenericInvocation call{ method, object, result.data(), sizeof(TOut) };
+
+  // Retain IL2CPP's exception boundary and static class initialization. A void
+  // trampoline lets the real invoker write to our result buffer without
+  // runtime_invoke boxing its return. A mod-side catch of the runtime's C++
+  // exception wrapper is not portable across the two shared libraries.
+  MethodInfo boundary{};
+  boundary.name = method->name;
+  boundary.klass = method->klass;
+  boundary.flags = method->flags & METHOD_ATTRIBUTE_STATIC;
+  boundary.return_type = ::i2c::type_of<void>();
+  boundary.invoker_method = &InvokeSharedGeneric;
+
+  Il2CppException* exception = nullptr;
+  ::i2c::functions::runtime_invoke(&boundary, &call, arguments.data(), &exception);
+  ThrowIfException(exception, method);
   return std::bit_cast<TOut>(result);
 }
 
@@ -87,9 +88,7 @@ template <typename TOut, typename T, typename... TArgs> CORDL_HIDDEN TOut RunSha
   std::array<void*, sizeof...(TArgs)> arguments{ ::i2c::to_object<false>(params)... };
   Il2CppException* exception = nullptr;
   [[maybe_unused]] auto* result = ::i2c::functions::runtime_invoke(method, object, arguments.data(), &exception);
-  if (exception) {
-    ::i2c::result_or_throw<void>(fmt::format("Method: {} failed with an exception: {}", method->name, ::i2c::exception_to_string(exception)));
-  }
+  ThrowIfException(exception, method);
   if constexpr (!std::is_void_v<TOut>) {
     return ::i2c::from_object<TOut, true>(result);
   }
