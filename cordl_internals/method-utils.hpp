@@ -52,7 +52,8 @@ template <typename TOut, typename T, typename... TArgs> CORDL_HIDDEN TOut RunSha
   }
   void* object = method->flags & METHOD_ATTRIBUTE_STATIC ? nullptr : ::i2c::to_object<false>(instance);
   std::array<void*, sizeof...(TArgs)> arguments{ ::i2c::to_object<false>(params)... };
-  // Raw, TOut-aligned buffer the invoker writes the return value into.
+  // Raw buffer the invoker writes the return value into; alignas(TOut) aligns it
+  // like a real TOut so the bit_cast below is valid.
   alignas(TOut) std::array<std::byte, sizeof(TOut)> result{};
   SharedGenericInvocation call{ method, object, result.data(), sizeof(TOut) };
 
