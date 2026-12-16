@@ -40,7 +40,7 @@ CORDL_HIDDEN inline void InvokeSharedGeneric(Il2CppMethodPointer, MethodInfo con
   // Reject a layout mismatch: the return type's value size must equal sizeof(TOut).
   auto* klass = ::i2c::functions::class_from_il2cpp_type(call.method->return_type);
   if (std::cmp_not_equal(::i2c::functions::class_value_size(klass, nullptr), call.value_size)) {
-    ::i2c::result_or_throw<void>("Return type size does not match");
+    throw ::i2c::trace_exception("Return type size does not match");
   }
   call.method->invoker_method(call.method->methodPointer, call.method, call.object, arguments, call.result);
 }
@@ -71,7 +71,7 @@ template <typename TOut, typename T, typename... TArgs> CORDL_HIDDEN TOut RunSha
   Il2CppException* exception = nullptr;
   ::i2c::functions::runtime_invoke(&boundary, &call, arguments.data(), &exception);
   if (exception) {
-    ::i2c::result_or_throw<void>(fmt::format("Method: {} failed with an exception: {}", method->name, ::i2c::exception_to_string(exception)));
+    throw ::i2c::trace_exception(fmt::format("Method: {} failed with an exception: {}", method->name, ::i2c::exception_to_string(exception)));
   }
   // Reinterpret the filled byte buffer as TOut, copying the bytes out.
   return std::bit_cast<TOut>(result);
