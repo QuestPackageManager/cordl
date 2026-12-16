@@ -73,6 +73,7 @@ template <typename TOut, typename T, typename... TArgs> CORDL_HIDDEN TOut RunSha
   if (exception) {
     ::i2c::result_or_throw<void>(fmt::format("Method: {} failed with an exception: {}", method->name, ::i2c::exception_to_string(exception)));
   }
+  // Reinterpret the filled byte buffer as TOut, copying the bytes out.
   return std::bit_cast<TOut>(result);
 }
 
