@@ -28,10 +28,11 @@ struct SharedGenericInvocation {
   std::size_t value_size;
 };
 
-// The invoker adapts fully shared signatures, including variable-sized values.
-// Keep the original MethodInfo: Unity's redirect also uses private metadata
-// following it. Forward methodPointer even when null; substituting the virtual
-// entry can select an adjustor thunk that expects a boxed receiver.
+// Invoker for the void boundary method below. `object` carries the
+// SharedGenericInvocation. Check the return buffer matches the type's value
+// size, then run the method's real invoker, which writes the return value
+// straight into that buffer. methodPointer is forwarded unchanged, including
+// when it is null.
 CORDL_HIDDEN inline void InvokeSharedGeneric(Il2CppMethodPointer, MethodInfo const*, void* object, void** arguments, void*) {
   auto& call = *static_cast<SharedGenericInvocation*>(object);
   auto* klass = ::i2c::functions::class_from_il2cpp_type(call.method->return_type);
@@ -46,16 +47,15 @@ template <typename TOut, typename T, typename... TArgs> CORDL_HIDDEN TOut RunSha
   if (!method->invoker_method || (!method->methodPointer && !method->virtualMethodPointer)) {
     return ::i2c::result_or_throw<TOut>("Method pointer or shared invoker cannot be null");
   }
-  // As in run_method(MethodInfo*), lookup has already checked the signature.
   void* object = method->flags & METHOD_ATTRIBUTE_STATIC ? nullptr : ::i2c::to_object<false>(instance);
   std::array<void*, sizeof...(TArgs)> arguments{ ::i2c::to_object<false>(params)... };
   alignas(TOut) std::array<std::byte, sizeof(TOut)> result{};
   SharedGenericInvocation call{ method, object, result.data(), sizeof(TOut) };
 
-  // Retain IL2CPP's exception boundary and static class initialization. A void
-  // trampoline lets the real invoker write to our result buffer without
-  // runtime_invoke boxing its return. A mod-side catch of the runtime's C++
-  // exception wrapper is not portable across the two shared libraries.
+  // Invoke through a boundary method that returns void, so the result is not
+  // boxed. Going through runtime_invoke keeps managed exception handling and
+  // static class initialization. InvokeSharedGeneric then writes the real
+  // return value into `result`.
   MethodInfo boundary{};
   boundary.name = method->name;
   boundary.klass = method->klass;
@@ -123,17 +123,15 @@ template <typename TOut = void, typename T, typename... TArgs> CORDL_HIDDEN TOut
   //   }
 
 #if defined(UNITY_6) && !defined(CORDL_NO_SHARED_GENERIC_INVOKE)
-  // Only the value-return case is handled here: it is the one path i2c::run_method
-  // does not yet optimize, since it boxes the shared result and frees it again.
-  // Void and reference returns already work through i2c::run_method, which accepts
-  // a null methodPointer when a valid shared invoker and virtual entry exist.
+  // Fast path for value-type returns from fully shared generic methods: write
+  // the result into a stack buffer instead of boxing it. Everything else,
+  // including void and reference returns, falls through to i2c::run_method.
   //
-  // TODO: move this trampoline into beatsaber-hook's run_method so every consumer
-  // avoids boxing value returns from fully shared generics, then drop it here.
+  // TODO: move this into beatsaber-hook's run_method so it is shared.
   //
-  // Wrapper value types may have a native representation different from their
-  // managed payload. Leave those, byref returns and open methods on the normal
-  // runtime path. Generated C++ value types are trivially copyable payloads.
+  // Only trivially-copyable value types with a plain native layout can be copied
+  // out with bit_cast. Wrapper value types, byref returns and open generics stay
+  // on the normal path.
   if constexpr (::i2c::type_check::value_type<TOut> && std::is_trivially_copyable_v<TOut> && !::i2c::type_check::wrapper_type<TOut>) {
     if (method->has_full_generic_sharing_signature && !method->is_generic && !method->return_type->byref && method->return_type->valuetype) {
       return RunSharedGenericValueMethod<TOut>(std::forward<T>(instance), method, std::forward<TArgs>(params)...);
