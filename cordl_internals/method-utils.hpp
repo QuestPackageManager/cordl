@@ -37,10 +37,7 @@ struct SharedGenericInvocation {
 CORDL_HIDDEN inline void InvokeSharedGeneric(Il2CppMethodPointer, MethodInfo const*, void* object, void** arguments, void*) {
   // The invoker ABI passes our context through the void* object parameter.
   auto& call = *static_cast<SharedGenericInvocation*>(object);
-  // Guard against a layout mismatch before writing into the caller's buffer:
-  // the managed return type's value size must equal sizeof(TOut). class_value_size
-  // returns a signed int32_t, so use cmp_not_equal to compare it against the
-  // unsigned value_size without a sign conversion.
+  // Reject a layout mismatch: the return type's value size must equal sizeof(TOut).
   auto* klass = ::i2c::functions::class_from_il2cpp_type(call.method->return_type);
   if (std::cmp_not_equal(::i2c::functions::class_value_size(klass, nullptr), call.value_size)) {
     ::i2c::result_or_throw<void>("Return type size does not match");
