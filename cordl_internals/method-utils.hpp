@@ -28,12 +28,6 @@ struct SharedGenericInvocation {
   std::size_t value_size;
 };
 
-CORDL_HIDDEN inline void ThrowIfException(Il2CppException* exception, MethodInfo const* method) {
-  if (exception) {
-    ::i2c::result_or_throw<void>(fmt::format("Method: {} failed with an exception: {}", method->name, ::i2c::exception_to_string(exception)));
-  }
-}
-
 // The invoker adapts fully shared signatures, including variable-sized values.
 // Keep the original MethodInfo: Unity's redirect also uses private metadata
 // following it. Forward methodPointer even when null; substituting the virtual
@@ -71,7 +65,9 @@ template <typename TOut, typename T, typename... TArgs> CORDL_HIDDEN TOut RunSha
 
   Il2CppException* exception = nullptr;
   ::i2c::functions::runtime_invoke(&boundary, &call, arguments.data(), &exception);
-  ThrowIfException(exception, method);
+  if (exception) {
+    ::i2c::result_or_throw<void>(fmt::format("Method: {} failed with an exception: {}", method->name, ::i2c::exception_to_string(exception)));
+  }
   return std::bit_cast<TOut>(result);
 }
 
@@ -88,7 +84,9 @@ template <typename TOut, typename T, typename... TArgs> CORDL_HIDDEN TOut RunSha
   std::array<void*, sizeof...(TArgs)> arguments{ ::i2c::to_object<false>(params)... };
   Il2CppException* exception = nullptr;
   [[maybe_unused]] auto* result = ::i2c::functions::runtime_invoke(method, object, arguments.data(), &exception);
-  ThrowIfException(exception, method);
+  if (exception) {
+    ::i2c::result_or_throw<void>(fmt::format("Method: {} failed with an exception: {}", method->name, ::i2c::exception_to_string(exception)));
+  }
   if constexpr (!std::is_void_v<TOut>) {
     return ::i2c::from_object<TOut, true>(result);
   }
