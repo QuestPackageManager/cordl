@@ -71,26 +71,6 @@ template <typename TOut, typename T, typename... TArgs> CORDL_HIDDEN TOut RunSha
   return std::bit_cast<TOut>(result);
 }
 
-// Modified version of beatsaber-hook's i2c::detail::run_method_impl that uses
-// already-resolved metadata for void/reference returns and accepts a null
-// methodPointer when a valid shared invoker and virtual entry exist.
-// https://github.com/QuestPackageManager/beatsaber-hook/blob/939d1c2850ca963c87e928f80186cfc8c32d25de/shared/members.hpp#L14-L60
-template <typename TOut, typename T, typename... TArgs> CORDL_HIDDEN TOut RunSharedGenericRuntimeMethod(T&& instance, MethodInfo const* method, TArgs&&... params) {
-  ::i2c::functions::initialize();
-  if (!method->invoker_method || (!method->methodPointer && !method->virtualMethodPointer)) {
-    return ::i2c::result_or_throw<TOut>("Method pointer or shared invoker cannot be null");
-  }
-  void* object = method->flags & METHOD_ATTRIBUTE_STATIC ? nullptr : ::i2c::to_object<false>(instance);
-  std::array<void*, sizeof...(TArgs)> arguments{ ::i2c::to_object<false>(params)... };
-  Il2CppException* exception = nullptr;
-  [[maybe_unused]] auto* result = ::i2c::functions::runtime_invoke(method, object, arguments.data(), &exception);
-  if (exception) {
-    ::i2c::result_or_throw<void>(fmt::format("Method: {} failed with an exception: {}", method->name, ::i2c::exception_to_string(exception)));
-  }
-  if constexpr (!std::is_void_v<TOut>) {
-    return ::i2c::from_object<TOut, true>(result);
-  }
-}
 #endif
 
 template <typename TOut = void, typename T, typename... TArgs> CORDL_HIDDEN TOut RunMethodRethrow(T&& instance, MethodInfo const* method, TArgs&&... params) {
@@ -143,18 +123,20 @@ template <typename TOut = void, typename T, typename... TArgs> CORDL_HIDDEN TOut
   //   }
 
 #if defined(UNITY_6) && !defined(CORDL_NO_SHARED_GENERIC_INVOKE)
+  // Only the value-return case is handled here: it is the one path i2c::run_method
+  // does not yet optimize, since it boxes the shared result and frees it again.
+  // Void and reference returns already work through i2c::run_method, which accepts
+  // a null methodPointer when a valid shared invoker and virtual entry exist.
+  //
+  // TODO: move this trampoline into beatsaber-hook's run_method so every consumer
+  // avoids boxing value returns from fully shared generics, then drop it here.
+  //
   // Wrapper value types may have a native representation different from their
   // managed payload. Leave those, byref returns and open methods on the normal
   // runtime path. Generated C++ value types are trivially copyable payloads.
   if constexpr (::i2c::type_check::value_type<TOut> && std::is_trivially_copyable_v<TOut> && !::i2c::type_check::wrapper_type<TOut>) {
     if (method->has_full_generic_sharing_signature && !method->is_generic && !method->return_type->byref && method->return_type->valuetype) {
       return RunSharedGenericValueMethod<TOut>(std::forward<T>(instance), method, std::forward<TArgs>(params)...);
-    }
-  } else if constexpr (std::is_void_v<TOut> || ::i2c::type_check::ref_type<TOut>) {
-    // No return-buffer trampoline is needed. Runtime invocation supports a
-    // missing direct entry when the original shared invoker/virtual entry exist.
-    if (method->has_full_generic_sharing_signature && !method->is_generic) {
-      return RunSharedGenericRuntimeMethod<TOut>(std::forward<T>(instance), method, std::forward<TArgs>(params)...);
     }
   }
 #endif
