@@ -738,6 +738,7 @@ impl RustType {
         config: &RustGenerationConfig,
         has_constructors: bool,
     ) {
+        let mut reserved = methods.iter().map(|m| config.name_rs(&m.name)).collect();
         for (_, overload_methods) in methods
             .iter()
             // .filter(|m| m.instance)
@@ -761,7 +762,7 @@ impl RustType {
                 // Keep New for the generated constructor, but look up the
                 // original managed method by its unmodified metadata name.
                 let m_name_rs = if has_constructors && m_name_rs == "New" {
-                    "NewInstance".to_owned()
+                    unique_name(&mut reserved, "NewInstance".to_owned())
                 } else {
                     m_name_rs
                 };
@@ -1862,5 +1863,10 @@ mod tests {
         for (name, expected) in [("arg0", "arg0"), ("arg0_1", "arg0_1"), ("arg0", "arg0_2")] {
             assert_eq!(unique_name(&mut used, name.to_owned()), expected);
         }
+        let mut methods = HashSet::from(["New".to_owned(), "NewInstance".to_owned()]);
+        assert_eq!(
+            unique_name(&mut methods, "NewInstance".to_owned()),
+            "NewInstance_1"
+        );
     }
 }
