@@ -4,8 +4,8 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-quest_hook = { git = "https://github.com/QuestPackageManager/quest-hook-rs.git", features = ["il2cpp_v31"] }
-# quest_hook = { path = "../../quest-hook-rs", features = ["il2cpp_v31"]}
+# The upstream method cache keys declaring classes by name, losing generic arguments.
+quest_hook = { git = "https://github.com/QuestPackageManager/quest-hook-rs.git", default-features = false, features = ["util", "#il2cpp_version", "bindgen", "inline_hook", "retour"] }
 
 [lib]
 

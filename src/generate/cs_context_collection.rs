@@ -17,6 +17,8 @@ use super::{
 };
 
 pub struct TypeContextCollection {
+    /// Only backends with a rank-aware array representation should opt in.
+    pub resolve_ranked_arrays: bool,
     // Should always be a TypeDefinitionIndex
     pub all_contexts: HashMap<CsTypeTag, TypeContext>,
     pub alias_context: HashMap<CsTypeTag, CsTypeTag>,
@@ -521,6 +523,7 @@ impl TypeContextCollection {
 
     pub fn new() -> TypeContextCollection {
         TypeContextCollection {
+            resolve_ranked_arrays: false,
             all_contexts: Default::default(),
             filled_types: Default::default(),
             filling_types: Default::default(),

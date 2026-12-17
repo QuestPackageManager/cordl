@@ -1,4 +1,4 @@
-use brocolib::{global_metadata::Il2CppTypeDefinition, runtime_metadata::Il2CppTypeEnum};
+use brocolib::runtime_metadata::Il2CppTypeEnum;
 use itertools::Itertools;
 
 use crate::{
@@ -43,7 +43,19 @@ impl<'b> RustNameResolver<'_, 'b> {
                     .wrap_by_gc();
                 let generic_formatted = generic.combine_all();
 
-                // declaring_cpp_type.requirements.needs_array_include();
+                if let brocolib::runtime_metadata::TypeData::ArrayType(index) =
+                    metadata.metadata_registration.types[ty.ty].data
+                {
+                    let rank = metadata.metadata_registration.array_types[index].rank;
+                    return RustNameComponents {
+                        name: "RankedArray".into(),
+                        namespace: Some("crate".into()),
+                        generics: Some(vec![generic_formatted.into(), rank.to_string().into()]),
+                        is_ptr: true,
+                        is_mut: true,
+                        ..Default::default()
+                    };
+                }
 
                 RustNameComponents {
                     name: "Il2CppArray".into(),
@@ -63,6 +75,15 @@ impl<'b> RustNameResolver<'_, 'b> {
                     add_to_impl,
                     require_impl,
                 );
+                // An enum nested in a generic class has no Rust type arguments.
+                // Compiler-generated types may also have been replaced by an
+                // opaque wrapper whose existing argument is its byte count.
+                if type_def_name_components.generics.is_none()
+                    || type_def_name_components.namespace.as_deref()
+                        == Some("quest_hook::libil2cpp")
+                {
+                    return type_def_name_components;
+                }
                 let generic_types_formatted = vec
                     .iter()
                     .map(|(r, inc)| {
@@ -312,7 +333,12 @@ impl<'b> RustNameResolver<'_, 'b> {
         }
 
         if td.is_value_type() {
-            let size_info = offsets::get_size_info_from_tag(tag, self.cordl_metadata);
+            let inst = tag.get_generic_inst(self.cordl_metadata.metadata);
+            let size_info = offsets::get_size_info(
+                tag.get_tdi(),
+                inst.map(|args| args.types.as_slice()),
+                self.cordl_metadata,
+            );
             let struct_size = size_info.instance_size;
 
             // ValueTypePadding<{struct_size}>

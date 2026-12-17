@@ -29,3 +29,18 @@ cargo run --features il2cpp_v39 -- --metadata ./global-metadata.dat --libil2cpp 
 ```
 
 Change `cpp` to the target generation of your choosing. Use the `json` target if you wish to use it for other means.
+
+### Rust bindings
+
+For a v39 game, generate and check the crate from the repository root with matching metadata and library files.
+
+```sh
+cargo run --release --no-default-features --features rust,il2cpp_v39 -- --metadata ./global-metadata.dat --libil2cpp ./libil2cpp.so --skip-clippy rust
+cd codegen-rs
+cargo test --lib
+cargo clippy --lib --features 'System+Collections+Generic+List_1'
+```
+
+Generation replaces `codegen-rs/src`, `Cargo.toml` and `rust-toolchain.toml`. The generated crate selects the same IL2CPP version as cordl and pins the nightly used by quest-hook-rs. The example skips the automatic all-features Clippy pass, which can require significant memory for large games. Check the features your mod uses from inside the generated crate.
+
+The generated code caches generic lookups by concrete type. When adding a direct dependency on quest-hook-rs, keep its default features off and match the generated manifest. Cargo merges dependency features, and the optional upstream method cache can conflate closed generic classes with the same name and method signature.

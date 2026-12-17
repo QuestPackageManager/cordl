@@ -211,12 +211,19 @@ impl TypeResolver<'_, '_> {
 
                 ResolvedTypeData::Array(Box::new(generic))
             }
-            // multi dimensional array
-            Il2CppTypeEnum::Array => {
-                // FIXME: when stack further implements the TypeData::ArrayType we can actually implement this fully to be a multidimensional array, whatever that might mean
-                warn!("Multidimensional array was requested but this is not implemented, typ: {to_resolve:?}, instead returning Il2CppObject!");
-                ResolvedTypeData::Primitive(Il2CppTypeEnum::Object)
-            }
+            Il2CppTypeEnum::Array => match to_resolve.data {
+                TypeData::ArrayType(index) if self.collection.resolve_ranked_arrays
+                    && metadata.metadata_registration.array_types[index].rank > 1 => {
+                    let array = &metadata.metadata_registration.array_types[index];
+                    ResolvedTypeData::Array(Box::new(self.resolve_type(
+                        declaring_cs_type, array.elem_ty, typ_usage, add_include,
+                    )))
+                }
+                _ => {
+                    warn!("Unsupported array {to_resolve:?}, falling back to Il2CppObject");
+                    ResolvedTypeData::Primitive(Il2CppTypeEnum::Object)
+                }
+            },
             //
             Il2CppTypeEnum::Mvar => match to_resolve.data {
                 TypeData::GenericParameterIndex(index) => {
