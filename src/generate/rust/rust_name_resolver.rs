@@ -31,39 +31,29 @@ impl<'b> RustNameResolver<'_, 'b> {
     ) -> RustNameComponents {
         let metadata = self.cordl_metadata;
         match &ty.data {
-            ResolvedTypeData::Array(array_type) => {
-                let generic = self
+            ResolvedTypeData::Array(element) | ResolvedTypeData::RankedArray { element, .. } => {
+                let element = self
                     .resolve_name(
                         declaring_cpp_type,
-                        array_type,
+                        element,
                         type_usage,
                         add_to_impl,
                         require_impl,
                     )
                     .wrap_by_gc();
-                let generic_formatted = generic.combine_all();
-
-                if let brocolib::runtime_metadata::TypeData::ArrayType(index) =
-                    metadata.metadata_registration.types[ty.ty].data
-                {
-                    let rank = metadata.metadata_registration.array_types[index].rank;
-                    return RustNameComponents {
-                        name: "RankedArray".into(),
-                        namespace: Some("crate".into()),
-                        generics: Some(vec![generic_formatted.into(), rank.to_string().into()]),
-                        is_ptr: true,
-                        is_mut: true,
-                        ..Default::default()
-                    };
-                }
-
+                let mut generics = vec![element.combine_all().into()];
+                let name = if let ResolvedTypeData::RankedArray { rank, .. } = &ty.data {
+                    generics.push(rank.to_string().into());
+                    "RankedArray"
+                } else {
+                    "Il2CppArray"
+                };
                 RustNameComponents {
-                    name: "Il2CppArray".into(),
+                    name: name.into(),
                     namespace: Some("quest_hook::libil2cpp".to_string()),
-                    generics: Some(vec![generic_formatted.clone().into()]),
+                    generics: Some(generics),
                     is_ptr: true,
                     is_mut: true,
-
                     ..Default::default()
                 }
             }
@@ -75,13 +65,9 @@ impl<'b> RustNameResolver<'_, 'b> {
                     add_to_impl,
                     require_impl,
                 );
-                // An enum nested in a generic class has no Rust type arguments.
-                // Compiler-generated types may also have been replaced by an
-                // opaque wrapper whose existing argument is its byte count.
-                if type_def_name_components.generics.is_none()
-                    || type_def_name_components.namespace.as_deref()
-                        == Some("quest_hook::libil2cpp")
-                {
+                // Opaque replacements already carry their own arguments, e.g.
+                // ValueTypePadding<16> takes a size, not the managed type arguments.
+                if type_def_name_components.is_opaque {
                     return type_def_name_components;
                 }
                 let generic_types_formatted = vec
@@ -273,17 +259,7 @@ impl<'b> RustNameResolver<'_, 'b> {
             });
 
         if incl_ty.is_compiler_generated {
-            // automatically blacklist
             return self.wrapper_type_for_tdi(resolved_tag);
-
-            // return if incl_ty.is_reference_type || incl_ty.is_interface {
-            //     il2cpp_object()
-            // } else if incl_ty.is_enum_type {
-            //     return incl_ty.backing_type_enum.clone().unwrap();
-            // } else {
-            //     // TODO: not correct
-            //     return il2cpp_object();
-            // };
         }
         let resolved_context_root_tag = self.collection.get_context_root_tag(resolved_tag);
         let self_context_root_tag = self
@@ -315,6 +291,13 @@ impl<'b> RustNameResolver<'_, 'b> {
     }
 
     fn wrapper_type_for_tdi(&self, tag: CsTypeTag) -> RustNameComponents {
+        RustNameComponents {
+            is_opaque: true,
+            ..self.opaque_replacement(tag)
+        }
+    }
+
+    fn opaque_replacement(&self, tag: CsTypeTag) -> RustNameComponents {
         let td = &self
             .cordl_metadata
             .metadata

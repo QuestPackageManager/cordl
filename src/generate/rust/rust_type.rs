@@ -149,6 +149,16 @@ fn unique_name(used: &mut HashSet<String>, name: String) -> String {
     unreachable!()
 }
 
+// Reserve New for constructors even when this type has none. Runtime lookup
+// always uses the original metadata name, including for overloaded methods.
+fn managed_method_name(used: &mut HashSet<String>, managed: &str, rust: String) -> String {
+    if managed == "New" {
+        unique_name(used, format!("_{rust}"))
+    } else {
+        rust
+    }
+}
+
 impl RustType {
     pub(crate) fn make_rust_type(
         tag: CsTypeTag,
@@ -157,39 +167,21 @@ impl RustType {
     ) -> Self {
         let cs_name_components = &cs_type.cs_name_components;
 
-        let generics = cs_type
-            .generic_container
-            .as_ref()
-            .filter(|_| !cs_type.is_enum_type)
-            .map(|g| {
-                g.args
-                    .iter()
-                    .map(|arg| RustGeneric {
-                        name: arg.name.to_string(),
-                        bounds: vec!["quest_hook::libil2cpp::Type".to_string()],
-                    })
-                    .collect_vec()
-            });
+        let generics = cs_type.generic_container.as_ref().map(|g| {
+            g.args
+                .iter()
+                .map(|arg| RustGeneric {
+                    name: arg.name.to_string(),
+                    bounds: vec!["quest_hook::libil2cpp::Type".to_string()],
+                })
+                .collect_vec()
+        });
 
-        // get_name_components already inherits the outer namespace and orders
-        // declaring types from outermost to innermost, even in a separate context.
-        let name = cs_name_components
-            .declaring_types
-            .iter()
-            .flatten()
-            .chain(std::iter::once(&cs_name_components.name))
-            .join("_");
         let rs_name_components = RustNameComponents {
             generics,
-            name: config.name_rs(&name),
-            namespace: Some(
-                config.namespace_rs(cs_name_components.namespace.as_deref().unwrap_or_default()),
-            ),
-            is_ref: false,
-            is_dyn: false,
             is_ptr: cs_type.is_reference_type,
-            is_mut: cs_type.is_reference_type, // value types don't need to be mutable
-            ..Default::default()
+            is_mut: cs_type.is_reference_type,
+            ..RustNameComponents::for_definition(cs_name_components, config)
         };
 
         let feature_impl_class =
@@ -253,12 +245,7 @@ impl RustType {
 
         self.make_fields(&cs_type.fields, name_resolver, config);
 
-        self.make_methods(
-            &cs_type.methods,
-            name_resolver,
-            config,
-            !cs_type.constructors.is_empty(),
-        );
+        self.make_methods(&cs_type.methods, name_resolver, config);
 
         // add phantom markers
         self.make_generics();
@@ -391,13 +378,7 @@ impl RustType {
         let parent = RustNameComponents {
             name: "Il2CppObject".to_string(),
             namespace: Some("quest_hook::libil2cpp".to_string()),
-            generics: None,
-            is_mut: false,
-            is_ptr: false,
-
-            is_ref: false,
-            is_dyn: false,
-            is_static_ref: false,
+            ..Default::default()
         };
         let parent_field = RustField {
             name: format_ident!("{}", PARENT_FIELD),
@@ -736,7 +717,6 @@ impl RustType {
         methods: &[CsMethod],
         name_resolver: &RustNameResolver,
         config: &RustGenerationConfig,
-        has_constructors: bool,
     ) {
         let mut reserved = methods.iter().map(|m| config.name_rs(&m.name)).collect();
         for (_, overload_methods) in methods
@@ -759,13 +739,7 @@ impl RustType {
                     i,
                 );
 
-                // Keep New for the generated constructor, but look up the
-                // original managed method by its unmodified metadata name.
-                let m_name_rs = if has_constructors && m_name_rs == "New" {
-                    unique_name(&mut reserved, "NewInstance".to_owned())
-                } else {
-                    m_name_rs
-                };
+                let m_name_rs = managed_method_name(&mut reserved, m_name, m_name_rs);
 
                 let m_ret_ty = name_resolver
                     .resolve_name(self, &m.return_type, TypeUsage::ReturnType, true, true)
@@ -857,8 +831,8 @@ impl RustType {
         if generic_class || !generics.is_empty() {
             let args = Self::generics_tuple_type(generics);
             parse_quote! {{
-                static METHOD: crate::generic_cache::GenericCache<quest_hook::libil2cpp::MethodInfo> =
-                    crate::generic_cache::GenericCache::new();
+                static METHOD: quest_hook::libil2cpp::GenericCache<quest_hook::libil2cpp::MethodInfo> =
+                    quest_hook::libil2cpp::GenericCache::new();
                 METHOD.get::<(Self, #args)>(|| #lookup)
             }}
         } else {
@@ -892,8 +866,8 @@ impl RustType {
         if generic_names.is_some() {
             return parse_quote! {
                 fn class() -> &'static quest_hook::libil2cpp::Il2CppClass {
-                    static CLASS: crate::generic_cache::GenericCache<quest_hook::libil2cpp::Il2CppClass> =
-                        crate::generic_cache::GenericCache::new();
+                    static CLASS: quest_hook::libil2cpp::GenericCache<quest_hook::libil2cpp::Il2CppClass> =
+                        quest_hook::libil2cpp::GenericCache::new();
                     CLASS.get::<Self>(|| #lookup)
                 }
             };
@@ -1286,9 +1260,27 @@ impl RustType {
         let mapped_feature_derive =
             self.optional_derive(&["Debug", "Clone", "Copy", "PartialEq", "Eq", "Default"]);
 
-        // Stripped enums have no legal Rust discriminants. Keep the backing
-        // integer's layout and permit every value instead of inventing variants.
-        let declaration = if self.constants.is_empty() {
+        let declaration = if let Some(args) = self.get_generics_names_args(0) {
+            // An enum nested in a generic class inherits its type parameters.
+            // Keep each closed type distinct without adding a payload to a variant.
+            let generics = self.get_generics(0);
+            let path = self.rs_name_components.to_type_path_token();
+            let constants = self.constants.iter().map(|field| {
+                let name = &field.name;
+                let value = &field.value;
+                quote! { pub const #name: Self = Self(#value, std::marker::PhantomData); }
+            });
+            quote! {
+                #[repr(transparent)]
+                pub struct #name_ident(pub #backing_type, pub std::marker::PhantomData<fn() -> (#(#args,)*)>);
+                #feature
+                impl #generics #path {
+                    #(#constants)*
+                }
+            }
+        } else if self.constants.is_empty() {
+            // Metadata can have no named constants (e.g. System.ByteEnum).
+            // Rust forbids #[repr(u8)] on a zero-variant enum.
             quote! {
                 #[repr(transparent)]
                 pub struct #name_ident(pub #backing_type);
@@ -1863,10 +1855,26 @@ mod tests {
         for (name, expected) in [("arg0", "arg0"), ("arg0_1", "arg0_1"), ("arg0", "arg0_2")] {
             assert_eq!(unique_name(&mut used, name.to_owned()), expected);
         }
-        let mut methods = HashSet::from(["New".to_owned(), "NewInstance".to_owned()]);
+    }
+
+    #[test]
+    fn managed_new_is_always_renamed() {
+        let mut methods = HashSet::new();
         assert_eq!(
-            unique_name(&mut methods, "NewInstance".to_owned()),
-            "NewInstance_1"
+            managed_method_name(&mut methods, "New", "New".into()),
+            "_New"
+        );
+        assert_eq!(
+            managed_method_name(&mut methods, "New", "New_i32_0".into()),
+            "_New_i32_0"
+        );
+        assert_eq!(
+            managed_method_name(&mut methods, "New", "New".into()),
+            "_New_1"
+        );
+        assert_eq!(
+            managed_method_name(&mut methods, "NewItem", "NewItem".into()),
+            "NewItem"
         );
     }
 }

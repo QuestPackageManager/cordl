@@ -426,24 +426,11 @@ impl RustContextCollection {
         #![allow(clippy::module_name_repetitions)]
         #![allow(clippy::similar_names)]
         #![allow(clippy::enum_variant_names)]
-        #![allow(clippy::large_enum_variant)]
-
-        mod generic_cache;
-        mod ranked_array;
-        pub use ranked_array::RankedArray;"
+        #![allow(clippy::large_enum_variant)]"
         )?;
         buf_writer.flush()?;
 
         make_mod_dir(&config.source_path, "lib.rs")?;
-        // These support modules are not IL2CPP namespaces.
-        std::fs::write(
-            config.source_path.join("generic_cache.rs"),
-            include_str!("../../../cordl_internals_rs/generic_cache.rs"),
-        )?;
-        std::fs::write(
-            config.source_path.join("ranked_array.rs"),
-            include_str!("../../../cordl_internals_rs/ranked_array.rs"),
-        )?;
 
         Ok(())
     }

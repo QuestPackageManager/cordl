@@ -43,4 +43,4 @@ cargo clippy --lib --features 'System+Collections+Generic+List_1'
 
 Generation replaces `codegen-rs/src`, `Cargo.toml` and `rust-toolchain.toml`. The generated crate selects the same IL2CPP version as cordl and pins the nightly used by quest-hook-rs. The example skips the automatic all-features Clippy pass, which can require significant memory for large games. Check the features your mod uses from inside the generated crate.
 
-The generated code caches generic lookups by concrete type. When adding a direct dependency on quest-hook-rs, keep its default features off and match the generated manifest. Cargo merges dependency features, and the optional upstream method cache can conflate closed generic classes with the same name and method signature.
+Generated bindings require a version of quest-hook-rs that exports `libil2cpp::GenericCache` and `libil2cpp::RankedArray`. If your mod also depends on quest-hook-rs, use the same Git source and IL2CPP version as the generated crate.

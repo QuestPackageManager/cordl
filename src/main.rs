@@ -170,10 +170,6 @@ fn main() -> color_eyre::Result<()> {
     info!("Finished in {}ms", t.elapsed().as_millis());
 
     let mut cs_context_collection = TypeContextCollection::new();
-    #[cfg(feature = "rust")]
-    if matches!(cli.target, TargetLang::Rust) {
-        cs_context_collection.resolve_ranked_arrays = true;
-    }
 
     // blacklist types
     {
