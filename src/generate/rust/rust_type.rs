@@ -33,21 +33,43 @@ use super::{
 
 use std::io::Write;
 
-const PARENT_FIELD: &str = "__cordl_parent";
+/// The managed parent either fits as a normal field or shares its tail
+/// padding with the first derived field.
+#[derive(Clone)]
+struct RustParent {
+    ty: RustNameComponents,
+    prefix: Option<usize>,
+}
 
-fn parent_prefix(fields: &[CsField], data_end: u32, parent_size: u32) -> Option<usize> {
-    let first = fields.iter().find(|f| f.instance && !f.is_const)?;
-    let offset = first.offset?;
-    // An open T is laid out as a pointer by the metadata calculator. Let
-    // repr(C) align the concrete T from the end of the parent's live data.
-    let start = if matches!(first.field_ty.data, ResolvedTypeData::GenericArg(..)) {
-        data_end
-    } else {
-        offset
-    };
-    (data_end..parent_size)
-        .contains(&start)
-        .then_some(start as usize)
+impl RustParent {
+    fn prefix_for(fields: &[CsField], padding: std::ops::Range<usize>) -> Option<usize> {
+        let first = fields
+            .iter()
+            .find(|field| field.instance && !field.is_const)?;
+        let offset = first.offset? as usize;
+        // The metadata calculator assumes pointer alignment for an open T.
+        // Let repr(C) align the concrete type from the end of the live data.
+        let start = if matches!(first.field_ty.data, ResolvedTypeData::GenericArg(..)) {
+            padding.start
+        } else {
+            offset
+        };
+        padding.contains(&start).then_some(start)
+    }
+}
+
+impl ToTokens for RustParent {
+    fn to_tokens(&self, tokens: &mut TokenStream) {
+        let ty = self.ty.to_type_token();
+        tokens.extend(match self.prefix {
+            // Preserve alignment and auto traits without consuming the padding.
+            Some(bytes) => quote! {
+                __cordl_parent: [#ty; 0],
+                __cordl_parent_data: ::core::mem::MaybeUninit<[u8; #bytes]>,
+            },
+            None => quote! { __cordl_parent: #ty, },
+        });
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -139,8 +161,7 @@ pub struct RustType {
     /// Unlocks only the class definition and traits
     pub self_def_feature: Option<CustomArc<RustFeature>>,
 
-    pub parent: Option<RustNameComponents>,
-    reuses_parent_padding: bool,
+    parent: Option<RustParent>,
     pub backing_type_enum: Option<RustNameComponents>,
 
     pub cs_name_components: NameComponents,
@@ -217,7 +238,6 @@ impl RustType {
             is_reference_type: cs_type.is_reference_type,
             is_interface: cs_type.is_interface,
             parent: Default::default(),
-            reuses_parent_padding: false,
             backing_type_enum: Default::default(),
 
             requirements: RustTypeRequirements::default(),
@@ -251,12 +271,7 @@ impl RustType {
         name_resolver: &RustNameResolver,
         config: &RustGenerationConfig,
     ) {
-        if cs_type.is_interface || cs_type.namespace() == "System" && cs_type.name() == "Object" {
-            self.make_object_parent();
-        } else {
-            self.make_parent(&cs_type, name_resolver);
-        }
-
+        self.make_parent(&cs_type, name_resolver);
         self.make_nested_types(&cs_type.nested_types, name_resolver);
         self.make_interfaces(&cs_type.interfaces, name_resolver, config);
 
@@ -364,90 +379,32 @@ impl RustType {
         }
     }
 
-    fn make_parent(&mut self, cs_type: &CsType, name_resolver: &RustNameResolver<'_, '_>) {
+    fn make_parent(&mut self, cs_type: &CsType, resolver: &RustNameResolver<'_, '_>) {
         if self.is_value_type || self.is_enum_type {
+            return;
+        }
+        if cs_type.is_interface || cs_type.namespace() == "System" && cs_type.name() == "Object" {
+            self.parent = Some(RustParent {
+                ty: RustNameComponents {
+                    name: "Il2CppObject".to_string(),
+                    namespace: Some("quest_hook::libil2cpp".to_string()),
+                    ..Default::default()
+                },
+                prefix: None,
+            });
             return;
         }
 
         let Some(parent) = cs_type.parent.as_ref() else {
             return;
         };
-        // IL2CPP can place the first derived field inside the parent's trailing
-        // padding. An embedded repr(C) parent would consume that padding.
-        let layout = match &parent.data {
-            ResolvedTypeData::Type(tag) => name_resolver
-                .collection
-                .get_rust_type(*tag)
-                .and_then(|ty| ty.size_info.clone()),
-            ResolvedTypeData::GenericInst(base, args)
-                if let ResolvedTypeData::Type(tag) = base.data =>
-            {
-                let types = args.iter().map(|(arg, _)| arg.ty).collect_vec();
-                Some(offsets::get_size_info(
-                    tag.get_tdi(),
-                    Some(&types),
-                    name_resolver.cordl_metadata,
-                ))
-            }
-            _ => None,
-        };
-        let prefix = layout.and_then(|size| {
-            parent_prefix(
-                &cs_type.fields,
-                size.calculated_native_size.try_into().ok()?,
-                size.calculated_instance_size,
-            )
-        });
-        let parent = name_resolver
+        // Use the layout engine's resolved base, including concrete generic arguments.
+        let base = offsets::get_parent_sa(resolver.cordl_metadata, parent.ty as _, None);
+        let prefix = RustParent::prefix_for(&cs_type.fields, base.actual_size..base.size);
+        let ty = resolver
             .resolve_name(self, parent, TypeUsage::TypeName, false, true)
             .with_no_prefix();
-        let parent_ty = parent.to_type_token();
-        let field_type = if let Some(bytes) = prefix {
-            self.reuses_parent_padding = true;
-            self.fields.push(
-                RustField {
-                    name: format_ident!("__cordl_parent_data"),
-                    field_type: parse_quote!(::core::mem::MaybeUninit<[u8; #bytes]>),
-                    visibility: Visibility::Private,
-                    offset: 0,
-                }
-                .into(),
-            );
-            // Retain the parent's alignment and auto traits without advancing
-            // the next field past the live prefix.
-            parse_quote!([#parent_ty; 0])
-        } else {
-            parent_ty
-        };
-        let parent_field = RustField {
-            name: format_ident!("{}", PARENT_FIELD),
-            field_type,
-            visibility: Visibility::Private,
-            offset: 0,
-        };
-
-        self.fields.insert(0, parent_field.into());
-        self.parent = Some(parent);
-    }
-    fn make_object_parent(&mut self) {
-        if self.is_value_type || self.is_enum_type {
-            return;
-        }
-
-        let parent = RustNameComponents {
-            name: "Il2CppObject".to_string(),
-            namespace: Some("quest_hook::libil2cpp".to_string()),
-            ..Default::default()
-        };
-        let parent_field = RustField {
-            name: format_ident!("{}", PARENT_FIELD),
-            field_type: parent.to_type_token(),
-            visibility: Visibility::Private,
-            offset: 0,
-        };
-
-        self.fields.insert(0, parent_field.into());
-        self.parent = Some(parent);
+        self.parent = Some(RustParent { ty, prefix });
     }
 
     fn make_nested_types(
@@ -1134,9 +1091,7 @@ impl RustType {
             }
         }
 
-        if self.is_interface {
-            self.write_interface(writer, config)?;
-        } else if self.is_reference_type {
+        if self.is_interface || self.is_reference_type {
             self.write_reference_type(writer, config)?;
         }
 
@@ -1185,90 +1140,38 @@ impl RustType {
         }
     }
 
-    fn write_reference_type(
-        &self,
-        writer: &mut Writer,
-        config: &RustGenerationConfig,
-    ) -> Result<()> {
-        let name_ident = self.rs_name_components.clone().to_name_ident();
+    fn parent_deref(&self) -> TokenStream {
+        let Some(parent) = &self.parent else {
+            return TokenStream::new();
+        };
+        let parent_name = parent.ty.to_type_path_token();
         let path_ident = self.rs_name_components.to_type_path_token();
-
         let generics = self.get_generics(0);
-        let generics_names = self.get_generics_unbound(0);
-
-        let fields = self.fields.iter().map(|f| {
-            let f_name = format_ident!(r#"{}"#, f.name);
-            let f_ty = &f.field_type;
-            let f_visibility = match f.visibility {
-                Visibility::Public => quote! { pub },
-                Visibility::PublicCrate => quote! { pub(crate) },
-                Visibility::Private => quote! {},
-            };
-
-            quote! {
-                #f_visibility #f_name: #f_ty
-            }
-        });
-
-        let cs_namespace = self
-            .cs_name_components
-            .namespace
-            .clone()
-            .unwrap_or_default();
-        let cs_name_str = self
-            .cs_name_components
-            .clone()
-            .remove_namespace()
-            .remove_generics()
-            .combine_all();
-
-        let impl_ref = self.implement_reference_type();
-
-        let def_feature = self.self_def_feature.as_ref().map(|f| f.to_token_stream());
-        let impl_feature = self.self_impl_feature.as_ref().map(|f| f.to_token_stream());
-
-        let derives = self.optional_derive(&["Debug"]);
-
-        let mut tokens = quote! {
-            #def_feature
-            #[repr(C)]
-            #derives
-            pub struct #name_ident {
-                #(#fields),*
-            }
-
-            #impl_ref
-
+        let (feature, borrow, borrow_mut) = if parent.prefix.is_some() {
+            // SAFETY: project from the entire object, never the shorter prefix.
+            // The aligned parent starts at zero; only its padding overlaps.
+            // AsRef/AsMut below also need these impls in definition-only builds.
+            (
+                &self.self_def_feature,
+                quote! {
+                    const { assert!(::core::mem::size_of::<Self>() >= ::core::mem::size_of::<Self::Target>()); }
+                    unsafe { &*::core::ptr::from_ref(self).cast::<Self::Target>() }
+                },
+                quote! {
+                    const { assert!(::core::mem::size_of::<Self>() >= ::core::mem::size_of::<Self::Target>()); }
+                    unsafe { &mut *::core::ptr::from_mut(self).cast::<Self::Target>() }
+                },
+            )
+        } else {
+            (
+                &self.self_impl_feature,
+                quote!(unsafe { &self.__cordl_parent }),
+                quote!(unsafe { &mut self.__cordl_parent }),
+            )
         };
 
-        // add Deref for parent
-        if let Some(parent) = &self.parent {
-            let parent_name = parent.clone().to_type_path_token();
-            let parent_field_ident = format_ident!(r#"{}"#, PARENT_FIELD);
-            let (feature, borrow, borrow_mut) = if self.reuses_parent_padding {
-                // SAFETY: project from the entire object, never the shorter prefix.
-                // The aligned parent starts at zero; only its padding overlaps.
-                // AsRef/AsMut below also need these impls in definition-only builds.
-                (
-                    &def_feature,
-                    quote! {
-                        const { assert!(::core::mem::size_of::<Self>() >= ::core::mem::size_of::<Self::Target>()); }
-                        unsafe { &*::core::ptr::from_ref(self).cast::<Self::Target>() }
-                    },
-                    quote! {
-                        const { assert!(::core::mem::size_of::<Self>() >= ::core::mem::size_of::<Self::Target>()); }
-                        unsafe { &mut *::core::ptr::from_mut(self).cast::<Self::Target>() }
-                    },
-                )
-            } else {
-                (
-                    &impl_feature,
-                    quote!(unsafe { &self.#parent_field_ident }),
-                    quote!(unsafe { &mut self.#parent_field_ident }),
-                )
-            };
-
-            tokens.extend(quote! {
+        let feature = feature.as_ref().map(|f| f.to_token_stream());
+        quote! {
             #feature
             impl #generics std::ops::Deref for #path_ident {
                 type Target = #parent_name;
@@ -1284,9 +1187,53 @@ impl RustType {
                     #borrow_mut
                 }
             }
-
-            });
         }
+    }
+
+    fn write_reference_type(
+        &self,
+        writer: &mut Writer,
+        config: &RustGenerationConfig,
+    ) -> Result<()> {
+        let name_ident = self.rs_name_components.clone().to_name_ident();
+        let fields = self.fields.iter().map(|f| {
+            let f_name = format_ident!(r#"{}"#, f.name);
+            let f_ty = &f.field_type;
+            let f_visibility = match f.visibility {
+                Visibility::Public => quote! { pub },
+                Visibility::PublicCrate => quote! { pub(crate) },
+                Visibility::Private => quote! {},
+            };
+
+            quote! {
+                #f_visibility #f_name: #f_ty
+            }
+        });
+
+        let parent = &self.parent;
+        let deref = self.parent_deref();
+        let impl_ref = self.implement_reference_type();
+
+        let def_feature = self.self_def_feature.as_ref().map(|f| f.to_token_stream());
+
+        let derives = self.optional_derive(&["Debug"]);
+        // Preserve the existing attribute order for generated interfaces.
+        let attrs = if self.is_interface {
+            quote! { #derives #[repr(C)] }
+        } else {
+            quote! { #[repr(C)] #derives }
+        };
+        let tokens = quote! {
+            #def_feature
+            #attrs
+            pub struct #name_ident {
+                #parent
+                #(#fields),*
+            }
+
+            #impl_ref
+            #deref
+        };
 
         writer.write_pretty_tokens(tokens)?;
 
@@ -1580,17 +1527,16 @@ impl RustType {
         // field's own `AsRef`/`AsMut<Il2CppObject>` impl (this same mechanism, recursively, or
         // the identity impl if the parent field type *is* Il2CppObject) continues the chain, so
         // this only ever needs to delegate one level up, regardless of hierarchy depth.
-        let impl_object_tokens: Option<TokenStream> = self.parent.as_ref().map(|_| {
-            let parent_field_ident = format_ident!(r#"{}"#, PARENT_FIELD);
-            let (parent, parent_mut) = if self.reuses_parent_padding {
+        let impl_object_tokens: Option<TokenStream> = self.parent.as_ref().map(|base| {
+            let (parent, parent_mut) = if base.prefix.is_some() {
                 (
                     quote!(::core::ops::Deref::deref(self)),
                     quote!(::core::ops::DerefMut::deref_mut(self)),
                 )
             } else {
                 (
-                    quote!(&self.#parent_field_ident),
-                    quote!(&mut self.#parent_field_ident),
+                    quote!(&self.__cordl_parent),
+                    quote!(&mut self.__cordl_parent),
                 )
             };
 
@@ -1623,89 +1569,6 @@ impl RustType {
         };
 
         writer.write_pretty_tokens(tokens.to_token_stream())?;
-        Ok(())
-    }
-
-    fn write_interface(&self, writer: &mut Writer, config: &RustGenerationConfig) -> Result<()> {
-        let name_ident = self.rs_name_components.clone().to_name_ident();
-        let path_ident = self.rs_name_components.to_type_path_token();
-
-        let generics = self.get_generics(0);
-        let generics_names = self.get_generics_unbound(0);
-
-        let fields = self.fields.iter().map(|f| {
-            let f_name = format_ident!(r#"{}"#, f.name);
-            let f_ty = &f.field_type;
-            let f_visibility = match f.visibility {
-                Visibility::Public => quote! { pub },
-                Visibility::PublicCrate => quote! { pub(crate) },
-                Visibility::Private => quote! {},
-            };
-
-            quote! {
-                #f_visibility #f_name: #f_ty
-            }
-        });
-
-        let cs_namespace = self
-            .cs_name_components
-            .namespace
-            .clone()
-            .unwrap_or_default();
-        let cs_name_str = self
-            .cs_name_components
-            .clone()
-            .remove_namespace()
-            .remove_generics()
-            .combine_all();
-
-        let quest_hook_path: syn::Path = parse_quote!(quest_hook::libil2cpp);
-        let impl_ref = self.implement_reference_type();
-
-        let def_feature = self.self_def_feature.as_ref().map(|f| f.to_token_stream());
-        let impl_feature = self.self_impl_feature.as_ref().map(|f| f.to_token_stream());
-
-        let mapped_feature_derive = self.optional_derive(&["Debug"]);
-        let mut tokens = quote! {
-            #def_feature
-            #mapped_feature_derive
-            #[repr(C)]
-            pub struct #name_ident {
-                #(#fields),*
-            }
-
-            #impl_ref
-
-        };
-
-        if let Some(parent) = &self.parent {
-            let parent_name = parent.clone().to_type_path_token();
-            let parent_field_ident = format_ident!(r#"{}"#, PARENT_FIELD);
-
-            tokens.extend(quote! {
-            #impl_feature
-            impl #generics std::ops::Deref for #path_ident {
-                type Target = #parent_name;
-
-                fn deref(&self) -> &<Self as std::ops::Deref>::Target {
-                    unsafe {&self.#parent_field_ident}
-                }
-            }
-
-            #impl_feature
-            impl #generics std::ops::DerefMut for #path_ident {
-                fn deref_mut(&mut self) -> &mut <Self as std::ops::Deref>::Target {
-                    unsafe{ &mut self.#parent_field_ident }
-                }
-            }
-
-            });
-        }
-
-        writer.write_pretty_tokens(tokens)?;
-
-        self.write_impl(writer, config)?;
-
         Ok(())
     }
 
@@ -1937,7 +1800,7 @@ mod tests {
             field(true, Some(0x64)),
             field(true, Some(0x68)),
         ];
-        let prefix = |fields: &[CsField]| parent_prefix(fields, 0x62, 0x68);
+        let prefix = |fields: &[CsField]| RustParent::prefix_for(fields, 0x62..0x68);
         assert_eq!(prefix(&fields), Some(0x64));
         assert_eq!(prefix(&fields[2..]), None);
         assert_eq!(prefix(&fields[..1]), None);
@@ -1950,7 +1813,7 @@ mod tests {
             brocolib::global_metadata::GenericParameterIndex::new(0),
             0,
         );
-        assert_eq!(parent_prefix(&[generic], 0x11, 0x18), Some(0x11));
+        assert_eq!(RustParent::prefix_for(&[generic], 0x11..0x18), Some(0x11));
     }
 
     #[test]

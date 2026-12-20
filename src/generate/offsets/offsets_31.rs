@@ -438,7 +438,7 @@ fn get_offset_of_type_table(
     }
 }
 
-fn get_parent_sa(
+pub(crate) fn get_parent_sa(
     metadata: &CordlMetadata<'_>,
     parent_index: usize,
     generic_inst_types: Option<&[usize]>,
@@ -806,7 +806,7 @@ fn align_to(size: usize, alignment: usize) -> usize {
 #[derive(Debug)]
 pub struct SizeAndAlignment {
     pub size: usize,
-    actual_size: usize,
+    pub(crate) actual_size: usize,
     alignment: u8,
     packing: Option<u8>,
 }
