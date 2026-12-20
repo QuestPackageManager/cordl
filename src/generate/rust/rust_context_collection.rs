@@ -282,6 +282,9 @@ impl RustContextCollection {
             })
             .collect();
 
+        let namespace_feature_block =
+            namespace_features(dependency_graph.iter().map(|(t, _)| *t), config);
+
         // get def features
         // def features depend on def requirements
         let def_feature_block = dependency_graph
@@ -313,6 +316,7 @@ impl RustContextCollection {
         let feature_blocks = def_feature_block
             .into_iter()
             .chain(impl_feature_block)
+            .chain(namespace_feature_block)
             .unique_by(|(name, _)| name.clone())
             .map(|(name, dependencies)| {
                 let formatted_dependencies = dependencies
@@ -436,6 +440,52 @@ impl RustContextCollection {
     }
 }
 
+/// The feature name of the types directly in `namespace`, written like a type
+/// feature. Types without a namespace are in `GlobalNamespace`, as their module
+/// is. If a type feature already has the name, `cordl_namespace_` comes first.
+fn namespace_feature_name(
+    namespace: Option<&str>,
+    type_features: &HashSet<&str>,
+    config: &RustGenerationConfig,
+) -> String {
+    let name = match namespace.filter(|namespace| !namespace.is_empty()) {
+        Some(namespace) => config.feature_impl_class(namespace),
+        None => "GlobalNamespace".to_owned(),
+    };
+    if type_features.contains(name.as_str()) {
+        format!("cordl_namespace_{name}")
+    } else {
+        name
+    }
+}
+
+/// One feature per namespace, which turns on each of its types, nested types
+/// too. A namespace inside it has its own feature.
+fn namespace_features<'a>(
+    types: impl Iterator<Item = &'a RustType> + Clone,
+    config: &RustGenerationConfig,
+) -> Vec<(String, Vec<CustomArc<RustFeature>>)> {
+    let type_features: HashSet<&str> = types
+        .clone()
+        .flat_map(|t| [&t.self_def_feature, &t.self_impl_feature])
+        .flatten()
+        .map(|feature| feature.name.as_str())
+        .collect();
+
+    types
+        .filter_map(|t| {
+            let name = namespace_feature_name(
+                t.cs_name_components.namespace.as_deref(),
+                &type_features,
+                config,
+            );
+            Some((name, t.self_impl_feature.clone()?))
+        })
+        .into_group_map()
+        .into_iter()
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -464,5 +514,17 @@ mod tests {
             std::path::Path::new("Other")
         );
         assert!(contexts.next().is_none());
+    }
+
+    #[test]
+    fn namespace_feature_names() {
+        let config = &super::super::config::STATIC_CONFIG;
+        let type_features = HashSet::from(["UnityEngine+UI+Graphic", "Foo+Bar"]);
+        let name = |namespace| namespace_feature_name(namespace, &type_features, config);
+
+        assert_eq!(name(Some("UnityEngine.UI")), "UnityEngine+UI");
+        assert_eq!(name(None), "GlobalNamespace");
+        assert_eq!(name(Some("")), "GlobalNamespace");
+        assert_eq!(name(Some("Foo.Bar")), "cordl_namespace_Foo+Bar");
     }
 }
