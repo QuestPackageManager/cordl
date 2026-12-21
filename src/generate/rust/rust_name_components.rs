@@ -81,6 +81,11 @@ impl RustNameComponents {
         completed
     }
 
+    /// The path without generics, `&` or `*`.
+    pub fn combine_path(&self) -> String {
+        self.clone().with_no_prefix().remove_generics().combine_all()
+    }
+
     pub fn wrap_by_gc(self) -> RustNameComponents {
         if !self.is_ptr
             || (self.namespace.as_deref() == Some("__il") && self.name == "Gc")

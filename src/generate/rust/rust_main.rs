@@ -7,7 +7,7 @@ use rayon::iter::ParallelIterator;
 use crate::generate::{
     cs_context_collection::TypeContextCollection,
     metadata::CordlMetadata,
-    rust::{config::STATIC_CONFIG, rust_context_collection::RustContextCollection},
+    rust::{layout_tests, config::STATIC_CONFIG, rust_context_collection::RustContextCollection},
     type_extensions::{TypeDefinitionExtensions, TypeDefinitionIndexExtensions},
 };
 
@@ -310,6 +310,7 @@ pub fn run_rust(
 
     rs_context_collection.write_namespace_modules(&STATIC_CONFIG)?;
     rs_context_collection.write_feature_block(&STATIC_CONFIG)?;
+    layout_tests::write(&rs_context_collection, metadata, &STATIC_CONFIG)?;
     // Release the syntax trees before starting another memory-intensive process.
     drop(rs_context_collection);
 
