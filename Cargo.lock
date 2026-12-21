@@ -253,6 +253,20 @@ checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 [[package]]
 name = "brocolib"
 version = "0.1.0"
+source = "git+https://github.com/Fernthedev/brocolib.git?branch=fix%2Fv39-compact-indices#0c5756b6ab8b34dd5446a1ac11e1380e10ffc39a"
+dependencies = [
+ "bad64 0.12.0",
+ "binread",
+ "brocolib_proc_macros",
+ "byteorder",
+ "iced-x86",
+ "object 0.39.1",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "brocolib"
+version = "0.1.0"
 source = "git+https://github.com/Stackdoubleflow/brocolib.git?branch=il2cpp_v29#d3bc9f2bd9f0c42b71d5a8e0549a1a34cb1e943e"
 dependencies = [
  "bad64 0.6.0",
@@ -278,23 +292,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "brocolib"
-version = "0.1.0"
-source = "git+https://github.com/Stackdoubleflow/brocolib.git?branch=il2cpp_v39#969e9e3bebd44bac3158951d58605a0607231169"
-dependencies = [
- "bad64 0.12.0",
- "binread",
- "brocolib_proc_macros",
- "byteorder",
- "iced-x86",
- "object 0.39.1",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "brocolib_proc_macros"
 version = "0.1.0"
-source = "git+https://github.com/Stackdoubleflow/brocolib.git?branch=il2cpp_v39#969e9e3bebd44bac3158951d58605a0607231169"
+source = "git+https://github.com/Fernthedev/brocolib.git?branch=fix%2Fv39-compact-indices#0c5756b6ab8b34dd5446a1ac11e1380e10ffc39a"
 dependencies = [
  "quote",
  "syn 1.0.109",
@@ -435,9 +435,9 @@ version = "0.1.0"
 dependencies = [
  "ahash",
  "bitflags 2.13.2",
+ "brocolib 0.1.0 (git+https://github.com/Fernthedev/brocolib.git?branch=fix%2Fv39-compact-indices)",
  "brocolib 0.1.0 (git+https://github.com/Stackdoubleflow/brocolib.git?branch=il2cpp_v29)",
  "brocolib 0.1.0 (git+https://github.com/Stackdoubleflow/brocolib.git?branch=il2cpp_v31)",
- "brocolib 0.1.0 (git+https://github.com/Stackdoubleflow/brocolib.git?branch=il2cpp_v39)",
  "byteorder",
  "bytes",
  "clap",

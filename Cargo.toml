@@ -16,9 +16,17 @@ cpp = []
 
 
 # Alias a second version of the dependency with a different package name
+# TODO: point back at Stackdoubleflow's brocolib `il2cpp_v39` branch, once
+# https://github.com/Fernthedev/brocolib/tree/fix/v39-compact-indices (reading
+# the v39 tables of type indices with their compact width) is merged into it.
+# [dependencies.brocolib_il2cpp_v39]
+# git = "https://github.com/Stackdoubleflow/brocolib.git"
+# branch = "il2cpp_v39"
+# optional = true
+# package = "brocolib"
 [dependencies.brocolib_il2cpp_v39]
-git = "https://github.com/Stackdoubleflow/brocolib.git"
-branch = "il2cpp_v39"
+git = "https://github.com/Fernthedev/brocolib.git"
+branch = "fix/v39-compact-indices"
 optional = true
 package = "brocolib"
 
