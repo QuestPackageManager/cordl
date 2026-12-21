@@ -62,7 +62,7 @@ pub fn write(root: &Path, modules: &Modules) -> Result<()> {
     let static_files = STATIC_FILES.map(|(path, contents)| (root.join(path), contents.to_owned()));
     // Printed one at a time, because together they are large.
     let type_files = modules.iter().map(|(module, types)| {
-        let path = source.join(format!("{}_mod.rs", module.display()));
+        let path = source.join(with_mod_suffix(module));
         // `__il` (libil2cpp) and the glue's helpers.
         (
             path,
@@ -81,6 +81,12 @@ pub fn write(root: &Path, modules: &Modules) -> Result<()> {
         fs::write(path, contents)?;
     }
     Ok(())
+}
+
+/// The file of a module that holds types.
+fn with_mod_suffix(module: &Path) -> PathBuf {
+    let name = module.file_name().unwrap_or_default().to_string_lossy();
+    module.with_file_name(format!("{name}_mod.rs"))
 }
 
 /// The modules that get a feature: each one with types, and the namespaces
@@ -111,7 +117,7 @@ fn module_files<'a>(
             .insert(file, (module, is_namespace));
     };
     for module in modules {
-        add(format!("{}_mod.rs", module.display()).into(), module, false);
+        add(with_mod_suffix(module), module, false);
         for namespace in module
             .ancestors()
             .skip(1)

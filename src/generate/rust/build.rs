@@ -220,9 +220,9 @@ impl Builder<'_, '_> {
     }
 
     fn nested_types(&self) -> Vec<RustNestedType> {
-        let names = self.cs.nested_types.iter().filter_map(|tag| self.resolver.names.get(*tag).ok());
-        names
-            .filter(|nested| !nested.is_hidden)
+        self.resolver
+            .names
+            .visible(&self.cs.nested_types)
             .map(|nested| RustNestedType {
                 is_pub: !nested.is_interface,
                 name: match ident(&nested.cs_name) {

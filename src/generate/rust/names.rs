@@ -85,6 +85,14 @@ impl TypeNames {
     pub fn get(&self, tag: CsTypeTag) -> Result<&TypeName> {
         self.0.get(&tag).with_context(|| format!("no Rust type for {tag:?}"))
     }
+
+    /// The types in `tags` that have a Rust type.
+    pub fn visible<'a>(
+        &'a self,
+        tags: impl IntoIterator<Item = &'a CsTypeTag>,
+    ) -> impl Iterator<Item = &'a TypeName> {
+        tags.into_iter().filter_map(|tag| self.0.get(tag)).filter(|name| !name.is_hidden)
+    }
 }
 
 /// The names of the type parameters of a type or method.
