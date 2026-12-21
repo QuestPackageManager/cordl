@@ -56,3 +56,20 @@ macro_rules! layout {
         }
     };
 }
+
+/// Checks that `$field` comes right after `$last`, the last field of the
+/// parent. IL2CPP puts it there even if that is in the parent's padding.
+#[macro_export]
+macro_rules! check_follows {
+    ($class:ty, $field:ident: $ty:ty, after $parent:ty, $last:ident: $last_ty:ty) => {
+        $crate::check(
+            stringify!($class),
+            &[(
+                stringify!($field),
+                (::std::mem::offset_of!($parent, $last) + ::std::mem::size_of::<$last_ty>())
+                    .next_multiple_of(::std::mem::align_of::<$ty>()),
+                ::std::mem::offset_of!($class, $field),
+            )],
+        )
+    };
+}

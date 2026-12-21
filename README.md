@@ -30,6 +30,17 @@ cargo run --features il2cpp_v39 -- --metadata ./global-metadata.dat --libil2cpp 
 
 Change `cpp` to the target generation of your choosing. Use the `json` target if you wish to use it for other means.
 
+### Tests
+The tests run cordl on small Unity projects built for Android, Linux and Windows. They are in submodules, about 420 MB in total:
+
+```sh
+git submodule update --init --depth 1
+cargo test
+cargo test --no-default-features --features cpp,json,rust,il2cpp_v31
+```
+
+To add a Unity version, add it to `UNITY_VERSIONS` in `tests/common/mod.rs`.
+
 ### Rust bindings
 
 For a v39 game, generate and check the crate from the repository root with matching metadata and library files.

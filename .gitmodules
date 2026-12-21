@@ -1,0 +1,8 @@
+[submodule "brocolib_binaries_v31"]
+	path = tests/binaries/il2cpp_v31
+	url = https://github.com/StackDoubleFlow/brocolib_test_binaries.git
+	branch = main
+[submodule "brocolib_binaries_v39"]
+	path = tests/binaries/il2cpp_v39
+	url = https://github.com/StackDoubleFlow/brocolib_test_binaries.git
+	branch = il2cpp_v39

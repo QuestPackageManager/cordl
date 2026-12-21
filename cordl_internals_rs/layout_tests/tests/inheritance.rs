@@ -1,8 +1,8 @@
 //! Uses inherited fields through `Deref`, as mods do, on a chain of classes
-//! that each start in the padding of their parent:
-//! `Image: MaskableGraphic: Graphic`.
+//! that each start in the padding of their parent,
+//! except on Windows: `Image: MaskableGraphic: Graphic`.
 
-use std::mem::MaybeUninit;
+use std::mem::{MaybeUninit, offset_of};
 use std::ptr::from_ref;
 
 use bs_cordl::UnityEngine::UI::{Graphic, Image, MaskableGraphic};
@@ -29,8 +29,11 @@ fn inherited_fields_have_their_offset_in_the_object() {
     // The last field of `Graphic`, then the first of `MaskableGraphic`.
     let last = from_ref(&image._useLegacyMeshGeneration_k__BackingField);
     let first = from_ref(&image.m_ShouldRecalculateStencil);
-    assert_eq!(offset(last.addr()), 0xa0);
-    assert_eq!(offset(first.addr()), 0xa1);
+    assert_eq!(
+        offset(last.addr()),
+        offset_of!(Graphic, _useLegacyMeshGeneration_k__BackingField)
+    );
+    assert_eq!(offset(first.addr()), offset_of!(MaskableGraphic, m_ShouldRecalculateStencil));
 }
 
 #[test]

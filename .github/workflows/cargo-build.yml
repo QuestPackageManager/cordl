@@ -13,10 +13,18 @@ jobs:
   build:
 
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        il2cpp: [il2cpp_v31, il2cpp_v39]
+    env:
+      FEATURES: --no-default-features --features cpp,json,rust,${{ matrix.il2cpp }}
 
     steps:
     - uses: actions/checkout@v3
+    - name: Get the Unity projects to test on
+      run: git submodule update --init --depth 1 tests/binaries/${{ matrix.il2cpp }}
     - name: Build
-      run: cargo build --verbose
+      run: cargo build --verbose $FEATURES
     - name: Run tests
-      run: cargo test --verbose
+      run: cargo test --verbose $FEATURES

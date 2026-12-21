@@ -30,26 +30,54 @@ use super::{
 
 const TYPES: &str = include_str!("../../../cordl_internals_rs/layout_types.txt");
 const CARGO: &str = include_str!("../../../cordl_internals_rs/layout_tests/Cargo_template.toml");
-const STATIC_FILES: [(&str, &str); 3] = [
-    ("src/lib.rs", include_str!("../../../cordl_internals_rs/layout_tests/src/lib.rs")),
-    (
-        "tests/generics.rs",
-        include_str!("../../../cordl_internals_rs/layout_tests/tests/generics.rs"),
-    ),
-    (
-        "tests/inheritance.rs",
-        include_str!("../../../cordl_internals_rs/layout_tests/tests/inheritance.rs"),
-    ),
-];
+const LIB: &str = include_str!("../../../cordl_internals_rs/layout_tests/src/lib.rs");
 
-/// What the written tests use besides the listed types.
-const STATIC_FEATURES: [&str; 6] = [
-    "cordl_class_System+Collections+Generic+KeyValuePair_2",
-    "cordl_class_System+Collections+Generic+List_1",
-    "cordl_class_System+Threading+Tasks+UnwrapPromise_1",
-    "cordl_class_System+ValueTuple",
-    "cordl_class_UnityEngine+UI+Image",
-    "cordl_class_UnityEngine+UIElements+PopupField_1",
+struct WrittenTest {
+    path: &'static str,
+    contents: &'static str,
+    /// The types it uses, and the fields of those that not every Unity
+    /// version has. A game without one of them doesn't get the test.
+    needs: &'static [(&'static str, &'static [&'static str])],
+    /// Whether it expects fields in the tail padding of the parent.
+    is_clang_only: bool,
+}
+
+const WRITTEN_TESTS: [WrittenTest; 4] = [
+    WrittenTest {
+        path: "tests/generics.rs",
+        contents: include_str!("../../../cordl_internals_rs/layout_tests/tests/generics.rs"),
+        needs: &[
+            ("cordl_class_System+Collections+Generic+KeyValuePair_2", &[]),
+            ("cordl_class_System+Collections+Generic+List_1", &[]),
+            ("cordl_class_System+ValueTuple", &[]),
+        ],
+        is_clang_only: false,
+    },
+    WrittenTest {
+        path: "tests/inheritance.rs",
+        contents: include_str!("../../../cordl_internals_rs/layout_tests/tests/inheritance.rs"),
+        needs: &[("cordl_class_UnityEngine+UI+Image", &[])],
+        is_clang_only: false,
+    },
+    WrittenTest {
+        path: "tests/popup_field.rs",
+        contents: include_str!("../../../cordl_internals_rs/layout_tests/tests/popup_field.rs"),
+        needs: &[
+            ("cordl_class_System+Collections+Generic+KeyValuePair_2", &[]),
+            ("cordl_class_UnityEngine+UIElements+BasePopupField_2", &["m_AutoCloseMenu"]),
+            ("cordl_class_UnityEngine+UIElements+PopupField_1", &[]),
+        ],
+        is_clang_only: true,
+    },
+    WrittenTest {
+        path: "tests/unwrap_promise.rs",
+        contents: include_str!("../../../cordl_internals_rs/layout_tests/tests/unwrap_promise.rs"),
+        needs: &[
+            ("cordl_class_System+Collections+Generic+KeyValuePair_2", &[]),
+            ("cordl_class_System+Threading+Tasks+UnwrapPromise_1", &[]),
+        ],
+        is_clang_only: true,
+    },
 ];
 
 pub fn write(
@@ -60,7 +88,7 @@ pub fn write(
 ) -> Result<()> {
     let types: AHashMap<&str, &RustType> =
         modules.values().flatten().map(|ty| (ty.name.path.as_str(), ty)).collect();
-    let mut features = BTreeSet::from(STATIC_FEATURES);
+    let mut features: BTreeSet<&str> = BTreeSet::new();
     let mut tests = BTreeMap::new();
     for tdi in listed_types(metadata) {
         // Not every C# type has a Rust type.
@@ -74,10 +102,30 @@ pub fn write(
         }
     }
 
+    // An earlier run can have left tests that this game doesn't get.
+    if root.join("tests").exists() {
+        fs::remove_dir_all(root.join("tests"))?;
+    }
     fs::create_dir_all(root.join("src"))?;
     fs::create_dir_all(root.join("tests"))?;
-    for (path, contents) in STATIC_FILES {
-        fs::write(root.join(path), contents)?;
+    fs::write(root.join("src/lib.rs"), LIB)?;
+    let by_feature: AHashMap<&str, &RustType> =
+        types.values().map(|ty| (ty.name.def_feature.as_str(), *ty)).collect();
+    let is_missing = |(feature, fields): &&(&str, &[&str])| {
+        by_feature.get(feature).is_none_or(|ty| {
+            fields.iter().any(|field| ty.fields.iter().all(|f| f.name != *field))
+        })
+    };
+    for test in WRITTEN_TESTS {
+        if test.is_clang_only && metadata.is_msvc {
+            continue;
+        }
+        if let Some((feature, fields)) = test.needs.iter().find(is_missing) {
+            warn!("No {} for this game, which has no {feature} {}", test.path, fields.join(", "));
+            continue;
+        }
+        fs::write(root.join(test.path), test.contents)?;
+        features.extend(test.needs.iter().map(|(feature, _)| feature));
     }
     let features = features.iter().map(|f| format!("    {f:?},")).join("\n");
     fs::write(root.join("Cargo.toml"), CARGO.replace("#features", &features))?;
