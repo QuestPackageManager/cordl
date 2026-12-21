@@ -1,4 +1,4 @@
-use core::mem;
+use core::{mem, ops::Range};
 
 use crate::TypeDefinitionIndex;
 use crate::generate::metadata::CordlMetadata;
@@ -411,6 +411,10 @@ fn layout_instance_fields(
     }
 
     instance_size = align_to(actual_size, minimum_alignment as usize);
+    // C++ ABI difference between MS and Clang, as in FieldLayout::LayoutFields
+    if metadata.is_msvc {
+        actual_size = instance_size;
+    }
 
     SizeAndAlignment {
         size: instance_size,
@@ -437,6 +441,13 @@ fn get_offset_of_type_table(
     } else {
         None
     }
+}
+
+/// The bytes at the end of a parent class that hold none of its fields. IL2CPP
+/// places the first fields of a derived class there if they fit.
+pub fn parent_tail_padding(metadata: &CordlMetadata<'_>, parent: usize) -> Range<u32> {
+    let parent = get_parent_sa(metadata, parent as u32, None);
+    parent.actual_size as u32..parent.size as u32
 }
 
 fn get_parent_sa(
@@ -799,7 +810,7 @@ fn align_to(size: usize, alignment: usize) -> usize {
 pub struct SizeAndAlignment {
     pub size: usize,
     actual_size: usize,
-    alignment: u8,
+    pub alignment: u8,
     natural_alignment: u8,
     packing: Option<u8>,
 }

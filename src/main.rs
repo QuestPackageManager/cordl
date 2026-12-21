@@ -158,6 +158,8 @@ fn main() -> color_eyre::Result<()> {
         tdi_to_image: Default::default(),
         custom_attributes_by_image: Default::default(),
         pointer_size: generate::metadata::PointerSize::Bytes8,
+        // The start of every Windows DLL.
+        is_msvc: elf_data.starts_with(b"MZ"),
         // For most il2cpp versions
         packing_field_offset: 7,
         size_is_default_offset: 12,
@@ -458,7 +460,7 @@ fn main() -> color_eyre::Result<()> {
         #[cfg(feature = "rust")]
         TargetLang::Rust => {
             use generate::rust;
-            rust::rust_main::run_rust(cs_context_collection, &metadata, cli.skip_clippy)?;
+            rust::run_rust(cs_context_collection, &metadata, cli.skip_clippy)?;
 
             Ok(())
         }

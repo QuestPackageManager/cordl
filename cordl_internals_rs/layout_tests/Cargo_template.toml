@@ -1,0 +1,14 @@
+[package]
+name = "layout-tests"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+# Only the definitions of the tested types.
+bs_cordl = { path = "..", features = [
+#features
+] }
+
+# Not a member of any workspace above, so `cargo test` works from here.
+[workspace]

@@ -1,0 +1,83 @@
+# The C# types `layout-tests` checks, one on each line. The classes they
+# inherit from are checked too. Nested types are written `Outer::Inner`.
+
+# Classes whose fields start in the tail padding of their parent, or that
+# inherit from one.
+UnityEngine.UI.Image
+UnityEngine.UI.RawImage
+UnityEngine.UI.Button
+UnityEngine.UI.ScrollRect
+HMUI.ImageView
+HMUI.Touchable
+HMUI.TableCell
+HMUI.SegmentedControlCell
+HMUI.CurvedCanvasSettings
+HMUI.CurvedTextMeshPro
+HMUI.ButtonSpriteSwapToggle
+HMUI.EmptyBoxGraphic
+HMUI.RangeValuesTextSlider
+HMUI.ViewController
+HMUI.TableView
+BeatmapSaveDataVersion3.ColorNoteData
+BeatmapSaveDataVersion3.ObstacleData
+LevelBar
+LevelListTableCell
+StandardLevelDetailViewController
+
+# Classes with a generic parent that has generic parents of its own.
+UnityEngine.UIElements.DropdownField
+UnityEngine.UIElements.Hash128Field
+UnityEngine.UIElements.IntegerField
+UnityEngine.UIElements.DoubleField
+UnityEngine.UIElements.SliderInt
+UnityEngine.UIElements.Vector3Field
+
+# `char` fields.
+TMPro.TMP_InputField
+TMPro.TMP_CharacterInfo
+System.IO.StringReader
+System.Text.SurrogateChar
+
+# Other classes.
+System.Exception
+System.MulticastDelegate
+UnityEngine.GameObject
+UnityEngine.UIElements.VisualElement
+
+# Structs, some of them packed, or with an explicit layout.
+System.DateTime
+System.Decimal
+System.Guid
+System.Threading.CancellationToken
+UnityEngine.Vector3
+UnityEngine.Color
+UnityEngine.Color32
+UnityEngine.Matrix4x4
+UnityEngine.RaycastHit
+UnityEngine.UI.Navigation
+UnityEngine.UI.ColorBlock
+Unity.Mathematics.float4x4
+Unity.Profiling.LowLevel.Unsafe.ProfilerMarkerData
+Unity.Collections.FixedString32Bytes
+
+# Structs with no fields.
+System.ValueTuple
+System.Runtime.CompilerServices.YieldAwaitable
+
+# Structs with a size set in C#, mostly for a `fixed` buffer.
+UnityEngine.Rendering.ScriptableCullingParameters
+UnityEngine.UIElements.Layout.LayoutComputedData
+System.Number::NumberBuffer
+
+# Structs with a `Pack` that moves fields.
+OVR.OpenVR.VRControllerState_t_Packed
+OVR.OpenVR.RenderModel_t_Packed
+
+# Fields of a struct with an explicit layout.
+UnityEngine.UIElements.ColorPage
+System.Xml.Schema.XmlAtomicValue
+
+# Enums.
+System.DayOfWeek
+System.ByteEnum
+UnityEngine.UI.Navigation::Mode

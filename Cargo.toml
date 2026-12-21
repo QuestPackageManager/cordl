@@ -11,14 +11,22 @@ il2cpp_v39 = ["brocolib_il2cpp_v39"]
 il2cpp_v31 = ["brocolib_il2cpp_v31"]
 il2cpp_v29 = ["brocolib_il2cpp_v29"]
 json = ["dep:serde_json", "dep:serde"]
-rust = ["dep:quote", "dep:prettyplease", "dep:syn", "dep:proc-macro2"]
+rust = ["dep:ahash"]
 cpp = []
 
 
 # Alias a second version of the dependency with a different package name
+# TODO: point back at Stackdoubleflow's brocolib `il2cpp_v39` branch, once
+# https://github.com/Fernthedev/brocolib/tree/fix/v39-compact-indices (reading
+# the v39 tables of type indices with their compact width) is merged into it.
+# [dependencies.brocolib_il2cpp_v39]
+# git = "https://github.com/Stackdoubleflow/brocolib.git"
+# branch = "il2cpp_v39"
+# optional = true
+# package = "brocolib"
 [dependencies.brocolib_il2cpp_v39]
-git = "https://github.com/Stackdoubleflow/brocolib.git"
-branch = "il2cpp_v39"
+git = "https://github.com/Fernthedev/brocolib.git"
+branch = "fix/v39-compact-indices"
 optional = true
 package = "brocolib"
 
@@ -56,11 +64,8 @@ serde = { version = "1.0", features = ["derive"], optional = true }
 serde_json = {version = "1.0", optional = true }
 bitflags = "2"
 
-# Rust syntax generation
-quote = {version = "1", optional = true}
-prettyplease = {version = "0.2", optional = true}
-syn = { version = "2", optional = true }
-proc-macro2 = { version = "1", optional = true }
+# Rust backend
+ahash = { version = "0.8", optional = true }
 
 [profiles.release]
 opt-level = 3

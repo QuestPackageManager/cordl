@@ -30,6 +30,17 @@ cargo run --features il2cpp_v39 -- --metadata ./global-metadata.dat --libil2cpp 
 
 Change `cpp` to the target generation of your choosing. Use the `json` target if you wish to use it for other means.
 
+### Tests
+The tests run cordl on small Unity projects built for Android, Linux and Windows. They are in submodules, about 420 MB in total:
+
+```sh
+git submodule update --init --depth 1
+cargo test
+cargo test --no-default-features --features cpp,json,rust,il2cpp_v31
+```
+
+To add a Unity version, add it to `UNITY_VERSIONS` in `tests/common/mod.rs`.
+
 ### Rust bindings
 
 For a v39 game, generate and check the crate from the repository root with matching metadata and library files.
@@ -43,6 +54,10 @@ cargo clippy --lib --features 'System+Collections+Generic+List_1'
 
 Generation replaces `codegen-rs/src`, `Cargo.toml` and `rust-toolchain.toml`. The generated crate selects the same IL2CPP version as cordl and pins the nightly used by quest-hook-rs. The example skips the automatic all-features Clippy pass, which can require significant memory for large games. Check the features your mod uses from inside the generated crate.
 
-Only the files of the enabled types are compiled. Each namespace module and each type's file has a `ns_` feature, such as `ns_UnityEngine+UI` or `ns_HMUI+AnimatedSwitchView`, which gates its `mod` line. A type's feature turns on the `ns_` feature of its file, which turns on its namespace's. The generated methods and trait impls are short macro calls into helpers in `src/__cordl/`, which cordl copies from `cordl_internals_rs/glue/`. Debug builds use helpers tuned for compile time and release builds use ones that inline the cached fast path. The `release_glue` feature makes debug builds use the release helpers.
+Only the files of the enabled types are compiled. Each namespace module and each type's file has a `ns_` feature, such as `ns_UnityEngine+UI` or `ns_HMUI+AnimatedSwitchView`, which gates its `mod` line. A type's feature turns on the `ns_` feature of its file, which turns on its namespace's. Each type is one `cordl_type!` call, which lists its fields, methods and other facts and expands to the struct, its trait impls and its methods. The macro is documented in `src/__cordl/dsl.rs`. cordl copies `src/__cordl/` from `cordl_internals_rs/glue/`. Debug builds use helpers tuned for compile time and release builds use ones that inline the cached fast path. The `release_glue` feature makes debug builds use the release helpers.
 
-Generated bindings require a version of quest-hook-rs that exports `libil2cpp::GenericCache` and `libil2cpp::RankedArray`. If your mod also depends on quest-hook-rs, use the same Git source and IL2CPP version as the generated crate.
+cordl also writes `codegen-rs/layout-tests/`, a crate that compares sizes and field offsets with the ones in the game binary. Run `cargo test` in it, which works on the host. It checks the types listed in `cordl_internals_rs/layout_types.txt`.
+
+The backend is in `src/generate/rust/`. It names every type (`names.rs`), builds each one as plain data (`build.rs`), prints it (`dsl.rs`) and writes the crate (`krate.rs`).
+
+Generated bindings require a version of quest-hook-rs that exports `libil2cpp::GenericCache` and `libil2cpp::RankedArray`. If your mod also depends on quest-hook-rs, use the same Git source and IL2CPP version as the generated crate. The bindings depend only on its `libil2cpp` crate, with no feature but the IL2CPP version, so a mod chooses the hook backend and the other features of `quest_hook` itself.

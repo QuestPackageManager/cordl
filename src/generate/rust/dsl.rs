@@ -1,0 +1,280 @@
+//! Prints a [`RustType`] as one `cordl_type!` call. The macro is in
+//! `cordl_internals_rs/glue/dsl.rs`, which documents the syntax.
+
+use std::fmt::{self, Display, Formatter};
+
+use itertools::Itertools;
+
+use super::model::{Kind, MethodKind, ParentLayout, RustMethod, RustType};
+
+impl Display for RustType {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        let (namespace, name) = &self.name.cs_lookup;
+        write_comment(f, self)?;
+        writeln!(f, "#[cfg(feature = {:?})]", self.name.def_feature)?;
+        writeln!(f, "cordl_type! {{")?;
+        match self.kind {
+            Kind::Enum { .. } => writeln!(f, "    #[il2cpp({namespace:?}, {name:?})]")?,
+            _ => {
+                let feature = &self.name.impl_feature;
+                writeln!(f, "    #[il2cpp({namespace:?}, {name:?}, feature = {feature:?})]")?;
+            }
+        }
+        write_header(f, self)?;
+        let body = match self.kind {
+            Kind::Enum { .. } => {
+                self.consts.iter().map(|c| format!("        {} = {},\n", c.name, c.value)).join("")
+            }
+            _ => sections(self),
+        };
+        match body.is_empty() {
+            true => writeln!(f, " {{}}")?,
+            false => writeln!(f, " {{\n{body}    }}")?,
+        }
+        writeln!(f, "}}")
+    }
+}
+
+fn write_header(f: &mut Formatter<'_>, ty: &RustType) -> fmt::Result {
+    let name = format!("{}{}", ty.name.ident(), generics(&ty.name.generics));
+    match &ty.kind {
+        Kind::Enum { repr } => write!(f, "    enum {name}: {repr}"),
+        Kind::Interface => write!(f, "    interface {name}"),
+        Kind::Struct { packed, has_default } => {
+            write!(f, "    struct {name}")?;
+            if let Some(pack) = packed {
+                write!(f, ", packed = {pack}")?;
+            }
+            if *has_default {
+                write!(f, ", default = zeroed")?;
+            }
+            Ok(())
+        }
+        Kind::Class { parent, layout, .. } => {
+            write!(f, "    class {name}: {parent}")?;
+            match layout {
+                ParentLayout::Embedded => Ok(()),
+                ParentLayout::FieldsAt(offset) => write!(f, ", fields_at = {offset:#x}"),
+                ParentLayout::Inlined(start, fields) => {
+                    writeln!(f, ", parent_fields = {start:#x} {{")?;
+                    for field in fields {
+                        writeln!(f, "        {}: {},", field.name, field.ty)?;
+                    }
+                    write!(f, "    }}")
+                }
+            }
+        }
+    }
+}
+
+/// Explains the classes that inline the fields of their parent.
+fn write_comment(f: &mut Formatter<'_>, ty: &RustType) -> fmt::Result {
+    if let Kind::Class { parent, layout: ParentLayout::Inlined(..), .. } = &ty.kind {
+        writeln!(f, "// The parent, `{parent}`,")?;
+        writeln!(f, "// stores a type parameter, so where it ends is different for each type.")?;
+        writeln!(f, "// IL2CPP puts the fields of this class right after that. `parent_fields`")?;
+        writeln!(f, "// repeats the ones of the parent for Rust to find the same offsets.")?;
+    }
+    Ok(())
+}
+
+fn sections(ty: &RustType) -> String {
+    let vis = |is_pub| if is_pub { "pub " } else { "" };
+    [
+        section("implements", ty.implements.iter().map(|i| format!("{i},"))),
+        section(
+            "fields",
+            ty.fields.iter().map(|x| format!("{}{}: {},", vis(x.is_pub), x.name, x.ty)),
+        ),
+        section(
+            "consts",
+            ty.consts.iter().map(|c| format!("{}: {} = {};", c.name, c.ty, c.value)),
+        ),
+        section(
+            "types",
+            ty.nested_types.iter().flat_map(|n| {
+                let (vis, generics) = (vis(n.is_pub), generics(&n.generics));
+                [
+                    format!("#[cfg(feature = {:?})]", n.feature),
+                    format!("{vis}{}{generics} = {};", n.name, n.target),
+                ]
+            }),
+        ),
+        section("methods", ty.methods.iter().map(method)),
+    ]
+    .concat()
+}
+
+/// `name { .. }` with one line for each item, or nothing without items.
+fn section(name: &str, items: impl Iterator<Item = String>) -> String {
+    let lines = items.map(|item| format!("            {item}\n")).join("");
+    match lines.is_empty() {
+        true => lines,
+        false => format!("        {name} {{\n{lines}        }}\n"),
+    }
+}
+
+/// One line of `methods`, such as `virtual(4) fn Dispose();`.
+fn method(m: &RustMethod) -> String {
+    let kind = match m.kind {
+        MethodKind::Instance => "inst".to_owned(),
+        MethodKind::Static => "static".to_owned(),
+        MethodKind::Virtual { slot } => format!("virtual({slot})"),
+        MethodKind::Constructor => "ctor".to_owned(),
+    };
+    let params = m.params.iter().map(|p| format!("{}: {}", p.name, p.ty)).join(", ");
+    let ret = m.return_type.as_ref().map_or_else(String::new, |ty| format!(" -> {ty}"));
+    // A constructor is always looked up as `.ctor`.
+    let cs_name = match m.kind != MethodKind::Constructor && m.cs_name != m.name {
+        true => format!(" = {:?}", m.cs_name),
+        false => String::new(),
+    };
+    format!("{kind} fn {}{}({params}){ret}{cs_name};", m.name, generics(&m.generics))
+}
+
+/// `<T, U>`, or nothing without generics.
+fn generics(names: &[String]) -> String {
+    match names.is_empty() {
+        true => String::new(),
+        false => format!("<{}>", names.join(", ")),
+    }
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use crate::generate::rust::{
+        model::{RustConst, RustField, RustNestedType, RustParam},
+        names::TypeName,
+        types::RustTy,
+    };
+
+    pub fn ty(ident: &str, generics: &[&str], kind: Kind) -> RustType {
+        RustType {
+            name: TypeName {
+                path: format!("crate::HMUI::{ident}"),
+                generics: generics.iter().map(|g| g.to_string()).collect(),
+                cs_name: ident.into(),
+                cs_lookup: ("HMUI".into(), ident.replace('_', "`")),
+                impl_feature: format!("HMUI+{ident}"),
+                def_feature: format!("cordl_class_HMUI+{ident}"),
+                is_reference: true,
+                is_interface: false,
+                is_hidden: false,
+            },
+            kind,
+            implements: vec![],
+            fields: vec![],
+            consts: vec![],
+            nested_types: vec![],
+            methods: vec![],
+            def_needs: Default::default(),
+            impl_needs: Default::default(),
+        }
+    }
+
+    fn named(path: &str) -> RustTy {
+        RustTy::Named { path: path.into(), args: vec![] }
+    }
+
+    #[test]
+    fn class_with_every_section() {
+        let method = |kind, name: &str, cs_name: &str| RustMethod {
+            kind,
+            name: name.into(),
+            cs_name: cs_name.into(),
+            generics: vec![],
+            params: vec![],
+            return_type: None,
+        };
+        let parent = named("crate::HMUI::Bar");
+        let mut ty = ty("Foo_1", &["T"], Kind::Class {
+            parent,
+            parent_end: 0xa1,
+            layout: ParentLayout::FieldsAt(0xa1),
+        });
+        ty.implements = vec![named("crate::System::IDisposable")];
+        ty.fields = vec![
+            RustField { is_pub: true, name: "_value".into(), ty: RustTy::plain("T") },
+            RustField { is_pub: false, name: "_other".into(), ty: RustTy::object().gc() },
+        ];
+        ty.consts =
+            vec![RustConst { name: "MAX".into(), ty: "i32".into(), value: "3i32".into() }];
+        ty.nested_types = vec![RustNestedType {
+            is_pub: true,
+            name: "Baz".into(),
+            generics: vec!["U".into()],
+            target: named("crate::HMUI::Foo_1_Baz"),
+            feature: "HMUI+Foo_1+Baz".into(),
+        }];
+        ty.methods = vec![
+            RustMethod {
+                params: vec![RustParam { name: "count".into(), ty: RustTy::plain("i32") }],
+                ..method(MethodKind::Constructor, "New", ".ctor")
+            },
+            RustMethod {
+                generics: vec!["U".into()],
+                return_type: Some(RustTy::plain("U")),
+                ..method(MethodKind::Static, "Create", "Create")
+            },
+            method(MethodKind::Virtual { slot: 4 }, "Dispose", "Dispose"),
+            method(MethodKind::Instance, "_ctor", ".ctor"),
+        ];
+        let expected = r#"#[cfg(feature = "cordl_class_HMUI+Foo_1")]
+cordl_type! {
+    #[il2cpp("HMUI", "Foo`1", feature = "HMUI+Foo_1")]
+    class Foo_1<T>: crate::HMUI::Bar, fields_at = 0xa1 {
+        implements {
+            crate::System::IDisposable,
+        }
+        fields {
+            pub _value: T,
+            _other: __il::Gc<__il::Il2CppObject>,
+        }
+        consts {
+            MAX: i32 = 3i32;
+        }
+        types {
+            #[cfg(feature = "HMUI+Foo_1+Baz")]
+            pub Baz<U> = crate::HMUI::Foo_1_Baz;
+        }
+        methods {
+            ctor fn New(count: i32);
+            static fn Create<U>() -> U;
+            virtual(4) fn Dispose();
+            inst fn _ctor() = ".ctor";
+        }
+    }
+}
+"#;
+        assert_eq!(ty.to_string(), expected);
+    }
+
+    #[test]
+    fn headers() {
+        let class = |layout| Kind::Class { parent: named("Bar"), parent_end: 0x10, layout };
+        let value = RustField { is_pub: false, name: "a".into(), ty: RustTy::plain("T") };
+        for (kind, header) in [
+            (Kind::Interface, "interface Foo {}"),
+            (Kind::Struct { packed: None, has_default: false }, "struct Foo {}"),
+            (Kind::Struct { packed: Some(4), has_default: false }, "struct Foo, packed = 4 {}"),
+            (Kind::Struct { packed: None, has_default: true }, "struct Foo, default = zeroed {}"),
+            (Kind::Enum { repr: "u8" }, "enum Foo: u8 {}"),
+            (class(ParentLayout::Embedded), "class Foo: Bar {}"),
+            (
+                class(ParentLayout::Inlined(0x10, vec![value])),
+                "class Foo: Bar, parent_fields = 0x10 {\n        a: T,\n    } {}",
+            ),
+        ] {
+            let printed = ty("Foo", &[], kind).to_string();
+            assert!(printed.contains(&format!("\n    {header}\n")), "{printed}");
+        }
+    }
+
+    #[test]
+    fn enum_with_constants() {
+        let mut ty = ty("Mode", &[], Kind::Enum { repr: "i32" });
+        ty.consts = vec![RustConst { name: "On".into(), ty: "i32".into(), value: "1i32".into() }];
+        assert!(ty.to_string().contains("    enum Mode: i32 {\n        On = 1i32,\n    }\n"));
+    }
+}

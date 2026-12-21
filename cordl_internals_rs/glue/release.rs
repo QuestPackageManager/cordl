@@ -6,7 +6,7 @@
 
 use std::any::TypeId;
 
-use quest_hook::libil2cpp::{
+use libil2cpp::{
     Arguments, Gc, Generics, Il2CppClass, MethodInfo, RefType, Result, Returned, ThisArgument,
     Type,
 };
