@@ -152,7 +152,8 @@ pub struct RustType {
     pub(crate) prefix_comments: Vec<String>,
 
     pub requirements: RustTypeRequirements,
-    pub packing: Option<u32>,
+    /// The `Pack` of a struct, if it moves any field.
+    pub packed: Option<u8>,
     pub size_info: Option<SizeInfo>,
     pub is_compiler_generated: bool,
 }
@@ -232,7 +233,7 @@ impl RustType {
             rs_name_components,
             cs_name_components: cs_type.cs_name_components.clone(),
             prefix_comments: vec![],
-            packing: cs_type.packing.map(|p| p as u32),
+            packed: None,
             size_info: cs_type.size_info.clone(),
             is_compiler_generated: cs_type.is_compiler_generated,
         }

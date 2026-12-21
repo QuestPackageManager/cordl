@@ -56,7 +56,12 @@ fn write_type(f: &mut Formatter<'_>, ty: &RustType) -> fmt::Result {
                 write!(f, ", fields_at = {offset:#x}")?;
             }
         }
-        None => write!(f, "    struct {name}")?,
+        None => {
+            write!(f, "    struct {name}")?;
+            if let Some(packed) = ty.packed {
+                write!(f, ", packed = {packed}")?;
+            }
+        }
     }
     let sections = [
         section("implements", ty.interfaces.iter().map(|i| tokens(i) + ",").sorted()),

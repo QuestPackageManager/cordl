@@ -28,6 +28,7 @@
 //!   needs only the `#[cfg]` on the call itself.
 //! - `class Foo: Bar, fields_at = 0x61 { .. }` is a class whose fields start in
 //!   the padding at the end of `Bar`.
+//! - `struct Foo, packed = 4 { .. }` is a struct with `Pack = 4`.
 //! - Sections come in the order above. Leave out the empty ones.
 //! - `inst` and `virtual` methods take `&mut self`. The number is the vtable
 //!   slot: each call looks up the override the object's class has there.
@@ -65,9 +66,11 @@ macro_rules! cordl_type {
     };
     (
         #[il2cpp($ns:literal, $cs:literal, feature = $feature:literal)]
-        struct $name:ident $(<$($g:ident),+>)? { $($body:tt)* }
+        struct $name:ident $(<$($g:ident),+>)? $(, packed = $packed:literal)? { $($body:tt)* }
     ) => {
-        cordl_define! { struct [$($($g),+)?] $name, $ns, $cs, $feature, [] { $($body)* } }
+        cordl_define! {
+            struct [$($($g),+)?] $name, $ns, $cs, $feature, [$(packed = $packed)?] { $($body)* }
+        }
     };
     (
         #[il2cpp($ns:literal, $cs:literal)]
@@ -111,6 +114,9 @@ macro_rules! cordl_define {
 /// not use their parameters. Others do not, so that a struct with only
 /// public fields can be written as a literal.
 macro_rules! cordl_layout {
+    (struct [] $name:ident [packed = $packed:literal] { $($fields:tt)* }) => {
+        cordl_packed! { $name $packed { $($fields)* } }
+    };
     // IL2CPP can place the first fields of a class in the padding at the end
     // of its parent, where Rust never places a field after a struct. So keep
     // only the bytes up to them, and the parent's alignment.
@@ -138,6 +144,47 @@ macro_rules! cordl_layout {
                 __cordl_phantom: ::std::marker::PhantomData<($($g,)+)>,
             }
         }
+    };
+}
+
+/// A struct with a `Pack`. The usual derives take references to the fields,
+/// which a packed struct can't give, so these copy each field out first.
+macro_rules! cordl_packed {
+    ($name:ident $packed:literal { $($vis:vis $field:ident : $ty:ty),* $(,)? }) => {
+        #[cfg_attr(feature = "derive_Default", derive(Default))]
+        #[repr(C, packed($packed))]
+        pub struct $name {
+            $($vis $field: $ty,)*
+        }
+        #[cfg(feature = "derive_Debug")]
+        impl ::std::fmt::Debug for $name {
+            fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+                f.debug_struct(::std::stringify!($name))
+                    $(.field(::std::stringify!($field), &cordl_read_field!(self.$field)))*
+                    .finish()
+            }
+        }
+        #[cfg(feature = "derive_Clone")]
+        impl ::std::clone::Clone for $name {
+            fn clone(&self) -> Self {
+                // SAFETY: C# structs are plain data, which it copies the same way.
+                unsafe { ::std::ptr::read(self) }
+            }
+        }
+        #[cfg(feature = "derive_PartialEq")]
+        impl ::std::cmp::PartialEq for $name {
+            fn eq(&self, other: &Self) -> bool {
+                true $(&& cordl_read_field!(self.$field) == cordl_read_field!(other.$field))*
+            }
+        }
+    };
+}
+
+/// Copies a field out of a packed struct.
+macro_rules! cordl_read_field {
+    ($this:ident.$field:ident) => {
+        // SAFETY: the pointer is valid, and C# fields are plain data.
+        unsafe { (&raw const $this.$field).read_unaligned() }
     };
 }
 
@@ -212,7 +259,7 @@ macro_rules! cordl_enum {
 
 /// The trait impls that need only the definition.
 macro_rules! cordl_traits {
-    (struct [$($g:ident),*] $name:ident [], $ns:literal, $cs:literal) => {
+    (struct [$($g:ident),*] $name:ident [$(packed = $packed:literal)?], $ns:literal, $cs:literal) => {
         cordl_value_type!([$($g),*] $name<$($g),*>, $ns, $cs);
         cordl_this_arg!([$($g),*] $name<$($g),*>);
     };

@@ -28,6 +28,7 @@ StandardLevelDetailViewController
 TMPro.TMP_InputField
 TMPro.TMP_CharacterInfo
 System.IO.StringReader
+System.Text.SurrogateChar
 
 # Other classes.
 System.Exception
@@ -50,6 +51,23 @@ UnityEngine.UI.ColorBlock
 Unity.Mathematics.float4x4
 Unity.Profiling.LowLevel.Unsafe.ProfilerMarkerData
 Unity.Collections.FixedString32Bytes
+
+# Structs with no fields.
+System.ValueTuple
+System.Runtime.CompilerServices.YieldAwaitable
+
+# Structs with a size set in C#, mostly for a `fixed` buffer.
+UnityEngine.Rendering.ScriptableCullingParameters
+UnityEngine.UIElements.Layout.LayoutComputedData
+System.Number::NumberBuffer
+
+# Structs with a `Pack` that moves fields.
+OVR.OpenVR.VRControllerState_t_Packed
+OVR.OpenVR.RenderModel_t_Packed
+
+# Fields of a struct with an explicit layout.
+UnityEngine.UIElements.ColorPage
+System.Xml.Schema.XmlAtomicValue
 
 # Enums.
 System.DayOfWeek

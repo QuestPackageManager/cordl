@@ -56,6 +56,24 @@ pub trait CordlArg:
 }
 impl<T: Type + quest_hook::libil2cpp::Argument + quest_hook::libil2cpp::Returned> CordlArg for T {}
 
+/// `N` bytes of a struct that have no field, aligned like `A`.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq)]
+pub struct Padding<const N: usize, A> {
+    align: [A; 0],
+    pub bytes: [u8; N],
+}
+impl<const N: usize, A> Default for Padding<N, A> {
+    fn default() -> Self {
+        Self { align: [], bytes: [0; N] }
+    }
+}
+impl<const N: usize, A> Debug for Padding<N, A> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Padding<{N}>")
+    }
+}
+
 /// Finds a method the first time it is called: `(is_static, name)`.
 ///
 /// A plain function pointer rather than a closure, so that the caches below

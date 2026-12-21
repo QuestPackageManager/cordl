@@ -1,6 +1,5 @@
-use brocolib::{global_metadata::TypeDefinitionIndex, runtime_metadata::Il2CppTypeEnum};
+use brocolib::runtime_metadata::{Il2CppType, Il2CppTypeEnum};
 use itertools::Itertools;
-use log::warn;
 use quote::{ToTokens, format_ident};
 use syn::parse_quote;
 
@@ -9,88 +8,10 @@ use crate::{
     generate::{
         cs_members::{CsField, CsValue},
         metadata::CordlMetadata,
+        offsets,
         type_extensions::{TypeDefinitionExtensions, TypeDefinitionIndexExtensions},
     },
 };
-
-/*
-/// @brief Explicitly laid out type with union based offsets
-union {
-
-
-#pragma pack(push, tp, 1)
-struct  {
-/// @brief Padding field 0x0
- uint8_t  ___U0_padding[0x0];
-/// @brief Field U0, offset: 0x0, size: 0x4, def value: None
- uint32_t  ___U0;
-};
-#pragma pack(pop, tp)
-struct  {
-/// @brief Padding field 0x0 for alignment
- uint8_t  ___U0_padding_forAlignment[0x0];
-/// @brief Field U0, offset: 0x0, size: 0x4, def value: None
- uint32_t  ___U0_forAlignment;
-};
-
-#pragma pack(push, tp, 1)
-struct  {
-/// @brief Padding field 0x4
- uint8_t  ___U1_padding[0x4];
-/// @brief Field U1, offset: 0x4, size: 0x4, def value: None
- uint32_t  ___U1;
-};
-#pragma pack(pop, tp)
-struct  {
-/// @brief Padding field 0x4 for alignment
- uint8_t  ___U1_padding_forAlignment[0x4];
-/// @brief Field U1, offset: 0x4, size: 0x4, def value: None
- uint32_t  ___U1_forAlignment;
-};
-#pragma pack(push, tp, 1)
-struct  {
-/// @brief Padding field 0x8
- uint8_t  ___U2_padding[0x8];
-/// @brief Field U2, offset: 0x8, size: 0x4, def value: None
- uint32_t  ___U2;
-};
-#pragma pack(pop, tp)
-struct  {
-/// @brief Padding field 0x8 for alignment
- uint8_t  ___U2_padding_forAlignment[0x8];
-/// @brief Field U2, offset: 0x8, size: 0x4, def value: None
- uint32_t  ___U2_forAlignment;
-};
-#pragma pack(push, tp, 1)
-struct  {
-/// @brief Padding field 0x0
- uint8_t  ___ulo64LE_padding[0x0];
-/// @brief Field ulo64LE, offset: 0x0, size: 0x8, def value: None
- uint64_t  ___ulo64LE;
-};
-#pragma pack(pop, tp)
-struct  {
-/// @brief Padding field 0x0 for alignment
- uint8_t  ___ulo64LE_padding_forAlignment[0x0];
-/// @brief Field ulo64LE, offset: 0x0, size: 0x8, def value: None
- uint64_t  ___ulo64LE_forAlignment;
-};
-#pragma pack(push, tp, 1)
-struct  {
-/// @brief Padding field 0x8
- uint8_t  ___uhigh64LE_padding[0x8];
-/// @brief Field uhigh64LE, offset: 0x8, size: 0x8, def value: None
- uint64_t  ___uhigh64LE;
-};
-#pragma pack(pop, tp)
-struct  {
-/// @brief Padding field 0x8 for alignment
- uint8_t  ___uhigh64LE_padding_forAlignment[0x8];
-/// @brief Field uhigh64LE, offset: 0x8, size: 0x8, def value: None
- uint64_t  ___uhigh64LE_forAlignment;
-};
-};
-*/
 
 use super::{
     config::RustGenerationConfig,
@@ -101,6 +22,21 @@ use super::{
     rust_type::RustType,
 };
 
+/// Adds the fields of a class or an enum.
+pub(crate) fn handle_referencetype_fields(
+    cpp_type: &mut RustType,
+    fields: &[CsField],
+    name_resolver: &RustNameResolver,
+    config: &RustGenerationConfig,
+) {
+    for field in fields {
+        let field = make_rust_field(cpp_type, field, name_resolver, config);
+        cpp_type.fields.push(field);
+    }
+}
+
+/// Adds the fields of a struct, and what Rust needs to give it the size and
+/// alignment it has in IL2CPP.
 pub(crate) fn handle_valuetype_fields(
     cpp_type: &mut RustType,
     fields: &[CsField],
@@ -108,70 +44,56 @@ pub(crate) fn handle_valuetype_fields(
     config: &RustGenerationConfig,
 ) {
     let metadata = name_resolver.cordl_metadata;
-    let tdi = cpp_type.self_tag.get_tdi();
-    // Value types only need getter fixes for explicit layout types
-    let t = tdi.get_type_definition(metadata.metadata);
+    let t = cpp_type.self_tag.get_tdi().get_type_definition(metadata.metadata);
+    let info = cpp_type.size_info.as_ref().expect("struct without a size");
+    // Even a struct without fields takes a byte.
+    let size = info.instance_size.max(1) as usize;
+    let alignment = info.minimum_alignment;
 
-    // if no fields, skip
-    if t.field_count == 0 {
+    // TODO: accessors for the fields, which can overlap.
+    if t.is_explicit_layout() {
+        cpp_type.fields.push(padding_field(size, alignment));
         return;
     }
 
-    // instance fields for explicit layout value types are special
-    if t.is_explicit_layout() {
-        // TODO: Figure out layouts for explicit layout types
-        // let backing_fields = fields
-        //     .iter()
-        //     .map(|f| make_rust_field(cpp_type, &f, name_resolver, config))
-        //     // .map(|mut f| {
-        //     //     f.name = fixup_backing_field(&f.cpp_name);
-        //     //     f
-        //     // })
-        //     .collect_vec();
+    let field_alignment =
+        |f: &CsField| offsets::get_il2cpptype_sa(metadata, field_type(metadata, f), None).alignment;
+    cpp_type.packed = info.packing.filter(|_| {
+        // Packing changes nothing for fields that are no more aligned than it.
+        fields.iter().any(|f| field_alignment(f) > alignment)
+    });
 
-        // handle_instance_fields(cpp_type, &backing_fields, metadata, tdi);
-    }
-    let backing_fields = fields
+    // C# can set the size of a struct, such as for a `fixed` buffer, which
+    // has a field for only its first element.
+    let end = fields
         .iter()
-        .map(|f| make_rust_field(cpp_type, f, name_resolver, config))
-        .collect_vec();
+        .filter_map(|f| Some(f.offset? as usize + f.size))
+        .max()
+        .unwrap_or(0);
+    let missing = (end.next_multiple_of(alignment.max(1) as usize) < size).then(|| size - end);
 
-    handle_instance_fields(cpp_type, &backing_fields, fields, metadata, tdi);
+    handle_referencetype_fields(cpp_type, fields, name_resolver, config);
+    cpp_type.fields.extend(missing.map(|missing| padding_field(missing, 1)));
 }
 
-pub(crate) fn handle_referencetype_fields(
-    cpp_type: &mut RustType,
-    fields: &[CsField],
-    name_resolver: &RustNameResolver,
-    config: &RustGenerationConfig,
-) {
-    let metadata = name_resolver.cordl_metadata;
-    let tdi = cpp_type.self_tag.get_tdi();
-    let t = tdi.get_type_definition(metadata.metadata);
-
-    if t.is_explicit_layout() {
-        warn!(
-            "Reference type with explicit layout: {}",
-            cpp_type.rs_name_components.combine_all()
-        );
+/// Bytes that have no field of their own.
+fn padding_field(size: usize, alignment: u8) -> RustField {
+    RustField {
+        name: format_ident!("__cordl_padding"),
+        field_type: padding(size, alignment),
+        visibility: Visibility::Private,
     }
+}
 
-    // if no fields, skip
-    if t.field_count == 0 {
-        return;
-    }
+/// `size` bytes with an alignment, which quest_hook's `ValueTypePadding` lacks.
+fn padding(size: usize, alignment: u8) -> syn::Type {
+    let align_as = format_ident!("u{}", alignment.max(1) as u32 * 8);
+    let size = proc_macro2::Literal::usize_unsuffixed(size);
+    parse_quote!(crate::__cordl::Padding<#size, #align_as>)
+}
 
-    let backing_fields = fields
-        .iter()
-        .filter(|f| f.instance && !f.is_const)
-        .map(|f| make_rust_field(cpp_type, f, name_resolver, config))
-        // .map(|mut f| {
-        //     f.cpp_name = fixup_backing_field(&f.cpp_name);
-        //     f
-        // })
-        .collect_vec();
-
-    handle_instance_fields(cpp_type, &backing_fields, fields, metadata, tdi);
+fn field_type<'a>(metadata: &'a CordlMetadata, f: &CsField) -> &'a Il2CppType {
+    &metadata.metadata_registration.types[f.field_ty.ty]
 }
 
 /// Renders a [`CsValue`] as a Rust literal expression, for use as a const field's initializer.
@@ -295,80 +217,30 @@ pub(crate) fn handle_const_fields(
     }
 }
 
-fn handle_instance_fields(
-    cpp_type: &mut RustType,
-    fields: &[RustField],
-    cs_fields: &[CsField],
-    metadata: &CordlMetadata,
-    tdi: TypeDefinitionIndex,
-) {
-    let t = tdi.get_type_definition(metadata.metadata);
-
-    // if no fields, skip
-    if t.field_count == 0 {
-        return;
-    }
-
-    // let property_exists = |to_find: &str| cpp_type.fields.iter().any(|d| d.name == to_find);
-
-    // explicit layout types are packed into single unions
-    if t.is_explicit_layout() {
-        // oh no! the fields are unionizing! don't tell elon musk!
-        let last_field = cs_fields
-            .iter()
-            .filter(|t| t.offset.is_some())
-            .max_by(|a, b| {
-                let offset = a.offset.cmp(&b.offset);
-                let size = a.size.cmp(&b.size);
-
-                offset.then(size)
-            });
-
-        if let Some(last_field) = last_field {
-            // make the type as big as it needs to be to match ABI
-            let size = last_field.offset.unwrap() as usize + last_field.size;
-
-            let size_field = RustField {
-                name: format_ident!("padding"),
-                field_type: parse_quote!(__il::ValueTypePadding<#size>),
-                visibility: Visibility::Private,
-                offset: 0,
-            };
-
-            cpp_type.fields.push(size_field);
-        }
-
-        // let u = pack_fields_into_single_union(fields);
-        // cpp_type.fields.push(RustField {
-        //     name: "explicit_layout".to_string(),
-        //     field_type: RustItem::Union(u),
-        //     visibility: Visibility::Private,
-        //     offset: 0,
-        // });
-    } else {
-        fields
-            .iter()
-            .cloned()
-            .for_each(|member| cpp_type.fields.push(member));
-    };
-}
-
 fn make_rust_field(
     cpp_type: &mut RustType,
     f: &CsField,
     name_resolver: &RustNameResolver<'_, '_>,
     config: &RustGenerationConfig,
 ) -> RustField {
-    let field_type =
-        name_resolver.resolve_name(cpp_type, &f.field_ty, TypeUsage::Field, false, false);
-
     assert!(f.instance && !f.is_const, "Static field not allowed!");
+
+    let resolved = name_resolver.resolve_name(cpp_type, &f.field_ty, TypeUsage::Field, false, false);
+    let field_type = if f.field_ty.data == ResolvedTypeData::Primitive(Il2CppTypeEnum::Char) {
+        // A C# `char` is a UTF-16 code unit. Rust's has 4 bytes.
+        parse_quote!(u16)
+    } else if resolved.is_opaque && resolved.name == "ValueTypePadding" {
+        let metadata = name_resolver.cordl_metadata;
+        let sa = offsets::get_il2cpptype_sa(metadata, field_type(metadata, f), None);
+        padding(sa.size, sa.alignment)
+    } else {
+        resolved.wrap_by_gc().to_type_token()
+    };
 
     RustField {
         name: format_ident!("{}", config.name_rs(&f.name)),
-        field_type: field_type.wrap_by_gc().to_type_token(),
+        field_type,
         visibility: Visibility::Public,
-        offset: f.offset.unwrap_or_default(),
     }
 }
 
