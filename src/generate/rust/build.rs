@@ -232,24 +232,9 @@ impl Builder<'_, '_> {
         // `New` is for constructors, even in a type that has none.
         let mut used: AHashSet<String> = cs.methods.iter().map(|m| ident(&m.name)).collect();
         let by_name = cs.methods.iter().sorted_by_key(|m| &m.name).chunk_by(|m| &m.name);
-        let mut methods: Vec<RustMethod> = by_name
-            .into_iter()
-            .map(|(cs_name, overloads)| {
-                let overloads = overloads.collect_vec();
-                let signatures = overloads.iter().map(|m| m.parameters.as_slice()).collect_vec();
-                let signatures = self.overloads(cs_name, &signatures)?;
-                overloads
-                    .into_iter()
-                    .zip(signatures)
-                    .map(|(m, (name, params))| {
-                        let name = match cs_name.as_str() {
-                            "New" => unique_name(&mut used, format!("_{name}")),
-                            _ => name,
-                        };
-                        self.method(m, name, params)
-                    })
-                    .collect::<Result<Vec<_>>>()
-            })
+        let groups = by_name.into_iter().map(|(_, overloads)| overloads.collect_vec());
+        let mut methods: Vec<RustMethod> = groups
+            .map(|overloads| self.method_group(&overloads, &mut used))
             .flatten_ok()
             .collect::<Result<_>>()?;
 
@@ -275,6 +260,24 @@ impl Builder<'_, '_> {
             bail!("two methods have the name {name}");
         }
         Ok(methods)
+    }
+
+    /// The methods that share one C# name.
+    fn method_group(
+        &mut self,
+        overloads: &[&CsMethod],
+        used: &mut AHashSet<String>,
+    ) -> Result<Vec<RustMethod>> {
+        let params = overloads.iter().map(|m| m.parameters.as_slice()).collect_vec();
+        let signatures = self.overloads(&overloads[0].name, &params)?;
+        let methods = overloads.iter().zip(signatures).map(|(m, (name, params))| {
+            let name = match m.name.as_str() {
+                "New" => unique_name(used, format!("_{name}")),
+                _ => name,
+            };
+            self.method(m, name, params)
+        });
+        methods.collect()
     }
 
     fn method(&mut self, m: &CsMethod, name: String, params: Vec<RustParam>) -> Result<RustMethod> {

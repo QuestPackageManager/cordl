@@ -1,16 +1,21 @@
 //! The Rust backend. Every type first gets a name, so that types can refer
 //! to each other. Then each one is built and printed on its own.
 
-use std::{path::Path, process::Command};
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 use color_eyre::eyre::{Result, ensure};
 use itertools::Itertools;
 use log::info;
 
 use super::{
-    cs_context_collection::TypeContextCollection, metadata::CordlMetadata,
-    type_extensions::TypeDefinitionExtensions,
+    context::TypeContext, cs_context_collection::TypeContextCollection, cs_type_tag::CsTypeTag,
+    metadata::CordlMetadata, type_extensions::TypeDefinitionExtensions,
 };
+use model::RustType;
+use names::TypeNames;
 
 mod build;
 mod dsl;
@@ -29,33 +34,17 @@ pub fn run_rust(
     skip_clippy: bool,
 ) -> Result<()> {
     let root = Path::new(CRATE);
-    let names = names::TypeNames::new(&cs_types);
+    let names = TypeNames::new(&cs_types);
 
     info!("Building the Rust types");
-    let modules: krate::Modules = cs_types
-        .get()
-        .iter()
-        .sorted_by_key(|(tag, _)| **tag)
-        .map(|(tag, context)| {
-            let definition = &metadata.metadata.global_metadata.type_definitions[tag.get_tdi()];
-            let name = definition.get_name_components(metadata.metadata);
-            (names::module_path(&name), context)
-        })
-        // Assemblies can repeat the name of a type, but Rust has one module
-        // at that path. Use the first in metadata order.
-        .unique_by(|(module, _)| module.clone())
-        // Build the Rust types for each module.
-        .map(|(module, context)| {
-            let mut types: Vec<_> = context
-                .typedef_types
-                .values()
-                .filter(|cs| !cs.is_compiler_generated)
-                .sorted_by_key(|cs| cs.self_tag)
-                .map(|cs| build::build(cs, &names, metadata))
-                .try_collect()?;
-            types.sort_by(|a, b| a.name.ident().cmp(b.name.ident()));
-            Ok((module, types))
-        })
+    let contexts = cs_types.get().iter().sorted_by_key(|(tag, _)| **tag);
+    // Assemblies can repeat the name of a type, but Rust has one module at
+    // that path. Use the first in metadata order.
+    let unique_contexts = contexts
+        .map(|(tag, context)| (module_path(*tag, metadata), context))
+        .unique_by(|(module, _)| module.clone());
+    let modules: krate::Modules = unique_contexts
+        .map(|(module, context)| Ok((module, build_types(context, &names, metadata)?)))
         .collect::<Result<_>>()?;
     build::warn_open_parents(modules.values().flatten());
 
@@ -73,6 +62,26 @@ pub fn run_rust(
     }
     println!("Formatting files...");
     cargo(root, &["fmt"])
+}
+
+fn module_path(tag: CsTypeTag, metadata: &CordlMetadata) -> PathBuf {
+    let definition = &metadata.metadata.global_metadata.type_definitions[tag.get_tdi()];
+    names::module_path(&definition.get_name_components(metadata.metadata))
+}
+
+/// The types of one module, sorted by name.
+fn build_types(
+    context: &TypeContext,
+    names: &TypeNames,
+    metadata: &CordlMetadata,
+) -> Result<Vec<RustType>> {
+    let visible = context.typedef_types.values().filter(|cs| !cs.is_compiler_generated);
+    let mut types: Vec<_> = visible
+        .sorted_by_key(|cs| cs.self_tag)
+        .map(|cs| build::build(cs, names, metadata))
+        .try_collect()?;
+    types.sort_by(|a, b| a.name.ident().cmp(b.name.ident()));
+    Ok(types)
 }
 
 /// Runs cargo with the toolchain of the generated crate.
