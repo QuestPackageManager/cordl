@@ -47,6 +47,31 @@ impl RustTy {
         }
     }
 
+    /// Whether the size of the type depends on one of `params`.
+    pub fn is_open(&self, params: &[String]) -> bool {
+        match self {
+            Self::Plain(name) => params.contains(name),
+            Self::Named { args, .. } => args.iter().any(|arg| arg.is_open(params)),
+            _ => false,
+        }
+    }
+
+    /// The type with `args` in place of `params`.
+    pub fn with_args(&self, params: &[String], args: &[RustTy]) -> Self {
+        match self {
+            Self::Plain(name) => match params.iter().position(|param| param == name) {
+                Some(index) => args[index].clone(),
+                None => self.clone(),
+            },
+            Self::Named { path, args: own } => Self::Named {
+                path: path.clone(),
+                args: own.iter().map(|arg| arg.with_args(params, args)).collect(),
+            },
+            Self::Gc(class) => class.with_args(params, args).gc(),
+            _ => self.clone(),
+        }
+    }
+
     /// The name without path and arguments, which overloads are named after.
     pub fn base_name(&self) -> &str {
         match self {
@@ -78,6 +103,16 @@ impl Display for RustTy {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn type_arguments() {
+        let params = ["T".to_owned()];
+        let list = RustTy::Named { path: "crate::List_1".into(), args: vec![RustTy::plain("T")] };
+        assert!(list.is_open(&params));
+        assert!(!list.clone().gc().is_open(&params));
+        let closed = list.gc().with_args(&params, &[RustTy::plain("i32")]);
+        assert_eq!(closed.to_string(), "__il::Gc<crate::List_1<i32>>");
+    }
 
     #[test]
     fn display() {

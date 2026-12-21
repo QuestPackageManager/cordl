@@ -28,7 +28,12 @@
 //!   needs only the `#[cfg]` on the call itself.
 //! - `class Foo: Bar, fields_at = 0x61 { .. }` is a class whose fields start in
 //!   the padding at the end of `Bar`.
+//! - `class Foo<T>: Bar<T>, parent_fields = 0x18 { a: T, } { .. }` is a class whose
+//!   parent stores a `T`, so where its own fields start depends on `T`. This
+//!   repeats the fields of the parents from 0x18 on.
 //! - `struct Foo, packed = 4 { .. }` is a struct with `Pack = 4`.
+//! - `struct Foo, default = zeroed { .. }` is a struct that always has a
+//!   `Default`. It has padding, so it can't be written as a literal.
 //! - Sections come in the order above. Leave out the empty ones.
 //! - `inst` and `virtual` methods take `&mut self`. The number is the vtable
 //!   slot: each call looks up the override the object's class has there.
@@ -46,13 +51,15 @@
 macro_rules! cordl_type {
     (
         #[il2cpp($ns:literal, $cs:literal, feature = $feature:literal)]
-        class $name:ident $(<$($g:ident),+>)? : $parent:ty $(, fields_at = $fields_at:literal)? {
+        class $name:ident $(<$($g:ident),+>)? : $parent:ty
+        $(, fields_at = $fields_at:literal)?
+        $(, parent_fields = $start:literal { $($parent_fields:tt)* })? {
             $($body:tt)*
         }
     ) => {
         cordl_define! {
             class [$($($g),+)?] $name, $ns, $cs, $feature,
-            [$parent $(, $fields_at)?] { $($body)* }
+            [$parent $(, $fields_at)? $(, $start { $($parent_fields)* })?] { $($body)* }
         }
     };
     (
@@ -66,10 +73,12 @@ macro_rules! cordl_type {
     };
     (
         #[il2cpp($ns:literal, $cs:literal, feature = $feature:literal)]
-        struct $name:ident $(<$($g:ident),+>)? $(, packed = $packed:literal)? { $($body:tt)* }
+        struct $name:ident $(<$($g:ident),+>)? 
+        $(, packed = $packed:literal)? $(, default = $default:ident)? { $($body:tt)* }
     ) => {
         cordl_define! {
-            struct [$($($g),+)?] $name, $ns, $cs, $feature, [$(packed = $packed)?] { $($body)* }
+            struct [$($($g),+)?] $name, $ns, $cs, $feature,
+            [$(packed = $packed)? $(default = $default)?] { $($body)* }
         }
     };
     (
@@ -116,6 +125,22 @@ macro_rules! cordl_define {
 macro_rules! cordl_layout {
     (struct [] $name:ident [packed = $packed:literal] { $($fields:tt)* }) => {
         cordl_packed! { $name $packed { $($fields)* } }
+    };
+    (struct $generics:tt $name:ident [default = zeroed] $fields:tt) => {
+        cordl_layout! { zeroed_struct $generics $name [] $fields }
+    };
+    // The parent stores a type parameter, so its end is not known here. With
+    // its fields repeated, `repr(C)` places the class's own the way IL2CPP
+    // does: each one right after the last, at its alignment.
+    ($kind:ident $generics:tt $name:ident [
+        $parent:ty, $start:literal { $($parent_field:ident : $parent_ty:ty),* $(,)? }
+    ] { $($fields:tt)* }) => {
+        cordl_layout! { $kind $generics $name [] {
+            __cordl_parent: [$parent; 0],
+            __cordl_parent_fields: ::std::mem::MaybeUninit<[u8; $start]>,
+            $($parent_field: ::std::mem::MaybeUninit<$parent_ty>,)*
+            $($fields)*
+        } }
     };
     // IL2CPP can place the first fields of a class in the padding at the end
     // of its parent, where Rust never places a field after a struct. So keep
@@ -199,9 +224,15 @@ macro_rules! cordl_derive {
         cordl_derive! { class $($item)* }
     };
     (struct $($item:tt)*) => {
+        cordl_derive! { zeroed_struct
+            #[cfg_attr(feature = "derive_Default", derive(Default))]
+            $($item)*
+        }
+    };
+    // Has its own `Default`.
+    (zeroed_struct $($item:tt)*) => {
         #[cfg_attr(feature = "derive_Debug", derive(Debug))]
         #[cfg_attr(feature = "derive_Clone", derive(Clone))]
-        #[cfg_attr(feature = "derive_Default", derive(Default))]
         #[cfg_attr(feature = "derive_PartialEq", derive(PartialEq))]
         #[repr(C)]
         $($item)*
@@ -259,12 +290,22 @@ macro_rules! cordl_enum {
 
 /// The trait impls that need only the definition.
 macro_rules! cordl_traits {
+    (struct [$($g:ident),*] $name:ident [default = zeroed], $ns:literal, $cs:literal) => {
+        cordl_traits!(struct [$($g),*] $name [], $ns, $cs);
+        impl<$($g: ::libil2cpp::Type),*> ::std::default::Default for $name<$($g),*> {
+            /// All zeros, like `default` in C#.
+            fn default() -> Self {
+                // SAFETY: cordl checks that zero is valid for every field.
+                unsafe { ::std::mem::zeroed() }
+            }
+        }
+    };
     (struct [$($g:ident),*] $name:ident [$(packed = $packed:literal)?], $ns:literal, $cs:literal) => {
         cordl_value_type!([$($g),*] $name<$($g),*>, $ns, $cs);
         cordl_this_arg!([$($g),*] $name<$($g),*>);
     };
     (
-        $kind:ident [$($g:ident),*] $name:ident [$parent:ty $(, $fields_at:literal)?],
+        $kind:ident [$($g:ident),*] $name:ident [$parent:ty $(, $offset:literal $($parent_fields:tt)?)?],
         $ns:literal, $cs:literal
     ) => {
         cordl_ref_type!([$($g),*] $name<$($g),*>, $ns, $cs);

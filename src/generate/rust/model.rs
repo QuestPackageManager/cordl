@@ -22,18 +22,33 @@ pub struct RustType {
 pub enum Kind {
     Class {
         parent: RustTy,
-        /// Where the class's own fields start, if that is inside the tail
-        /// padding of the parent.
-        fields_at: Option<u32>,
+        /// Where the fields of the parent end.
+        parent_end: u32,
+        layout: ParentLayout,
     },
     Interface,
     Struct {
         /// The `Pack` of the struct, if it moves any field.
         packed: Option<u8>,
+        /// Whether it always has a `Default`, of all zeros like in C#. That
+        /// is for structs with padding, which can't be written as a literal.
+        has_default: bool,
     },
     Enum {
         repr: &'static str,
     },
+}
+
+/// How the struct of a class makes room for the fields of its parent.
+pub enum ParentLayout {
+    /// The parent is the first field.
+    Embedded,
+    /// The class's own fields start here, in the tail padding of the parent.
+    FieldsAt(u32),
+    /// The size of the parent depends on a type parameter. These are all the
+    /// fields after the given offset, where the last parent without type
+    /// arguments ends.
+    Repeated(u32, Vec<RustField>),
 }
 
 pub struct RustField {

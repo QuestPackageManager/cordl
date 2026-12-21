@@ -43,10 +43,13 @@ const STATIC_FILES: [(&str, &str); 3] = [
 ];
 
 /// What the written tests use besides the listed types.
-const STATIC_FEATURES: [&str; 3] = [
+const STATIC_FEATURES: [&str; 6] = [
     "cordl_class_System+Collections+Generic+KeyValuePair_2",
     "cordl_class_System+Collections+Generic+List_1",
+    "cordl_class_System+Threading+Tasks+UnwrapPromise_1",
+    "cordl_class_System+ValueTuple",
     "cordl_class_UnityEngine+UI+Image",
+    "cordl_class_UnityEngine+UIElements+PopupField_1",
 ];
 
 pub fn write(

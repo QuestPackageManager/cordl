@@ -5,11 +5,12 @@ use std::fmt::{self, Display, Formatter};
 
 use itertools::Itertools;
 
-use super::model::{Kind, MethodKind, RustMethod, RustType};
+use super::model::{Kind, MethodKind, ParentLayout, RustMethod, RustType};
 
 impl Display for RustType {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         let (namespace, name) = &self.name.cs_lookup;
+        write_comment(f, self)?;
         writeln!(f, "#[cfg(feature = {:?})]", self.name.def_feature)?;
         writeln!(f, "cordl_type! {{")?;
         match self.kind {
@@ -39,13 +40,42 @@ fn write_header(f: &mut Formatter<'_>, ty: &RustType) -> fmt::Result {
     match &ty.kind {
         Kind::Enum { repr } => write!(f, "    enum {name}: {repr}"),
         Kind::Interface => write!(f, "    interface {name}"),
-        Kind::Struct { packed: None } => write!(f, "    struct {name}"),
-        Kind::Struct { packed: Some(pack) } => write!(f, "    struct {name}, packed = {pack}"),
-        Kind::Class { parent, fields_at: None } => write!(f, "    class {name}: {parent}"),
-        Kind::Class { parent, fields_at: Some(offset) } => {
-            write!(f, "    class {name}: {parent}, fields_at = {offset:#x}")
+        Kind::Struct { packed, has_default } => {
+            write!(f, "    struct {name}")?;
+            if let Some(pack) = packed {
+                write!(f, ", packed = {pack}")?;
+            }
+            if *has_default {
+                write!(f, ", default = zeroed")?;
+            }
+            Ok(())
+        }
+        Kind::Class { parent, layout, .. } => {
+            write!(f, "    class {name}: {parent}")?;
+            match layout {
+                ParentLayout::Embedded => Ok(()),
+                ParentLayout::FieldsAt(offset) => write!(f, ", fields_at = {offset:#x}"),
+                ParentLayout::Repeated(start, fields) => {
+                    writeln!(f, ", parent_fields = {start:#x} {{")?;
+                    for field in fields {
+                        writeln!(f, "        {}: {},", field.name, field.ty)?;
+                    }
+                    write!(f, "    }}")
+                }
+            }
         }
     }
+}
+
+/// Explains the classes that repeat the fields of their parent.
+fn write_comment(f: &mut Formatter<'_>, ty: &RustType) -> fmt::Result {
+    if let Kind::Class { parent, layout: ParentLayout::Repeated(..), .. } = &ty.kind {
+        writeln!(f, "// The parent, `{parent}`,")?;
+        writeln!(f, "// stores a type parameter, so where it ends is different for each type.")?;
+        writeln!(f, "// IL2CPP puts the fields of this class right after that. `parent_fields`")?;
+        writeln!(f, "// repeats the ones of the parent for Rust to find the same offsets.")?;
+    }
+    Ok(())
 }
 
 fn sections(ty: &RustType) -> String {
@@ -111,7 +141,7 @@ fn generics(names: &[String]) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::generate::rust::{
         model::{RustConst, RustField, RustNestedType, RustParam},
@@ -119,7 +149,7 @@ mod tests {
         types::RustTy,
     };
 
-    fn ty(ident: &str, generics: &[&str], kind: Kind) -> RustType {
+    pub fn ty(ident: &str, generics: &[&str], kind: Kind) -> RustType {
         RustType {
             name: TypeName {
                 path: format!("crate::HMUI::{ident}"),
@@ -158,7 +188,11 @@ mod tests {
             return_type: None,
         };
         let parent = named("crate::HMUI::Bar");
-        let mut ty = ty("Foo_1", &["T"], Kind::Class { parent, fields_at: Some(0xa1) });
+        let mut ty = ty("Foo_1", &["T"], Kind::Class {
+            parent,
+            parent_end: 0xa1,
+            layout: ParentLayout::FieldsAt(0xa1),
+        });
         ty.implements = vec![named("crate::System::IDisposable")];
         ty.fields = vec![
             RustField { is_pub: true, name: "_value".into(), ty: RustTy::plain("T") },
@@ -218,16 +252,22 @@ cordl_type! {
 
     #[test]
     fn headers() {
-        let parent = || named("crate::HMUI::Bar");
+        let class = |layout| Kind::Class { parent: named("Bar"), parent_end: 0x10, layout };
+        let value = RustField { is_pub: false, name: "a".into(), ty: RustTy::plain("T") };
         for (kind, header) in [
             (Kind::Interface, "interface Foo {}"),
-            (Kind::Struct { packed: None }, "struct Foo {}"),
-            (Kind::Struct { packed: Some(4) }, "struct Foo, packed = 4 {}"),
+            (Kind::Struct { packed: None, has_default: false }, "struct Foo {}"),
+            (Kind::Struct { packed: Some(4), has_default: false }, "struct Foo, packed = 4 {}"),
+            (Kind::Struct { packed: None, has_default: true }, "struct Foo, default = zeroed {}"),
             (Kind::Enum { repr: "u8" }, "enum Foo: u8 {}"),
-            (Kind::Class { parent: parent(), fields_at: None }, "class Foo: crate::HMUI::Bar {}"),
+            (class(ParentLayout::Embedded), "class Foo: Bar {}"),
+            (
+                class(ParentLayout::Repeated(0x10, vec![value])),
+                "class Foo: Bar, parent_fields = 0x10 {\n        a: T,\n    } {}",
+            ),
         ] {
             let printed = ty("Foo", &[], kind).to_string();
-            assert_eq!(printed.lines().nth(3).unwrap().trim(), header);
+            assert!(printed.contains(&format!("\n    {header}\n")), "{printed}");
         }
     }
 

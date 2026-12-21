@@ -24,6 +24,14 @@ LevelBar
 LevelListTableCell
 StandardLevelDetailViewController
 
+# Classes with a generic parent that has generic parents of its own.
+UnityEngine.UIElements.DropdownField
+UnityEngine.UIElements.Hash128Field
+UnityEngine.UIElements.IntegerField
+UnityEngine.UIElements.DoubleField
+UnityEngine.UIElements.SliderInt
+UnityEngine.UIElements.Vector3Field
+
 # `char` fields.
 TMPro.TMP_InputField
 TMPro.TMP_CharacterInfo

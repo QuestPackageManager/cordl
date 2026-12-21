@@ -2,11 +2,10 @@
 
 use std::ops::Range;
 
-use ahash::{AHashMap, AHashSet};
+use ahash::AHashSet;
 use brocolib::runtime_metadata::Il2CppTypeEnum;
 use color_eyre::eyre::{ContextCompat, Result, WrapErr, bail};
 use itertools::Itertools;
-use log::warn;
 
 use crate::{
     data::type_resolver::ResolvedTypeData,
@@ -21,7 +20,7 @@ use crate::{
 
 use super::{
     model::{
-        Kind, MethodKind, RustConst, RustField, RustMethod, RustNestedType, RustParam, RustType,
+        Kind, MethodKind, ParentLayout, RustConst, RustField, RustMethod, RustNestedType, RustParam, RustType,
     },
     names::{TypeName, TypeNames, ident, overload_name, unique_name},
     resolver::{Need, Resolver, primitive},
@@ -76,20 +75,33 @@ impl Builder<'_, '_> {
             return Ok(Kind::Enum { repr: primitive(repr)? });
         }
         if self.cs.is_value_type {
-            return Ok(Kind::Struct { packed: self.packed()? });
+            // `layout::complete` finds out about the default.
+            return Ok(Kind::Struct { packed: self.packed()?, has_default: false });
         }
         if self.cs.is_interface {
             return Ok(Kind::Interface);
         }
         // Only `System.Object` has no parent.
         let Some(parent) = &self.cs.parent else {
-            return Ok(Kind::Class { parent: RustTy::object(), fields_at: None });
+            return Ok(Kind::Class {
+                parent: RustTy::object(),
+                parent_end: self.resolver.metadata.object_size() as u32,
+                layout: ParentLayout::Embedded,
+            });
         };
         let padding = offsets::parent_tail_padding(self.resolver.metadata, parent.ty);
-        let first = instance_fields(self.cs).next();
+        let parent_end = padding.start;
+        let start = match instance_fields(self.cs).next() {
+            Some(first) => {
+                let is_open = self.field_ty(first)?.is_open(&self.name.generics);
+                fields_at(first, is_open, padding)
+            }
+            None => None,
+        };
         Ok(Kind::Class {
             parent: self.resolver.resolve(parent, Need::DefNeedsImpl)?.without_gc(),
-            fields_at: first.and_then(|first| fields_at(first, padding)),
+            parent_end,
+            layout: start.map_or(ParentLayout::Embedded, ParentLayout::FieldsAt),
         })
     }
 
@@ -360,48 +372,11 @@ fn instance_fields(cs: &CsType) -> impl Iterator<Item = &CsField> {
 /// Where the fields of a class start, given its first field and the padding
 /// of its parent, if they start in that padding. A Rust struct can't place a
 /// field in the padding of the one before it, so `cordl_type!` has to know.
-fn fields_at(first: &CsField, padding: Range<u32>) -> Option<u32> {
-    let start = match first.field_ty.data {
-        // The offset is a guess for an open `T`, whose alignment is not known.
-        // Start right after the parent's fields and let Rust align it.
-        ResolvedTypeData::GenericArg(..) => padding.start,
-        _ => first.offset?,
-    };
+fn fields_at(first: &CsField, is_open: bool, padding: Range<u32>) -> Option<u32> {
+    // The offset is a guess if the type has an open `T`, whose alignment is
+    // not known. Start right after the parent's fields and let Rust align it.
+    let start = if is_open { padding.start } else { first.offset? };
     padding.contains(&start).then_some(start)
-}
-
-/// Warns about classes that can have the wrong layout for some arguments.
-/// Where the fields of `class B<T>: A<T>` start depends on `T` if `A` has a
-/// `T` field, so there is no one offset for `fields_at`.
-pub fn warn_open_parents<'a>(types: impl Iterator<Item = &'a RustType> + Clone) {
-    let by_path: AHashMap<&str, &RustType> =
-        types.clone().map(|ty| (ty.name.path.as_str(), ty)).collect();
-    for ty in types.filter(|ty| !ty.fields.is_empty()) {
-        if let Kind::Class { parent, fields_at: None } = &ty.kind
-            && has_open_field(parent, &ty.name.generics, &by_path)
-        {
-            warn!("The layout of {} can be wrong: its parent holds a type parameter", ty.name.path);
-        }
-    }
-}
-
-/// Whether a class or one of its parents has a field whose size depends on
-/// one of `params`.
-fn has_open_field(class: &RustTy, params: &[String], types: &AHashMap<&str, &RustType>) -> bool {
-    fn is_open(ty: &RustTy, params: &[String]) -> bool {
-        match ty {
-            RustTy::Plain(name) => params.contains(name),
-            RustTy::Named { args, .. } => args.iter().any(|arg| is_open(arg, params)),
-            _ => false,
-        }
-    }
-
-    let RustTy::Named { path, args } = class else { return false };
-    let Some(class) = types.get(path.as_str()) else { return false };
-    let open_params = class.name.generics.iter().zip(args).filter(|(_, arg)| is_open(arg, params));
-    let params = open_params.map(|(param, _)| param.clone()).collect_vec();
-    class.fields.iter().any(|field| is_open(&field.ty, &params))
-        || matches!(&class.kind, Kind::Class { parent, .. } if has_open_field(parent, &params, types))
 }
 
 fn generics(container: Option<&CsGenericContainer>) -> Vec<String> {
@@ -445,7 +420,6 @@ fn literal(value: &CsValue) -> Result<String> {
 mod tests {
     use super::*;
     use crate::data::type_resolver::ResolvedType;
-    use brocolib::global_metadata::GenericParameterIndex;
 
     fn field(data: ResolvedTypeData, offset: u32) -> CsField {
         CsField {
@@ -465,12 +439,11 @@ mod tests {
     #[test]
     fn fields_can_start_in_the_padding_of_the_parent() {
         let bool_at = |at| field(ResolvedTypeData::Primitive(Il2CppTypeEnum::Boolean), at);
-        assert_eq!(fields_at(&bool_at(0xa1), 0xa1..0xa8), Some(0xa1));
-        assert_eq!(fields_at(&bool_at(0xa4), 0xa1..0xa8), Some(0xa4));
-        assert_eq!(fields_at(&bool_at(0xa8), 0xa1..0xa8), None);
-        assert_eq!(fields_at(&bool_at(0xa8), 0xa8..0xa8), None);
-        let open = field(ResolvedTypeData::GenericArg(GenericParameterIndex::new(0), 0), 0xa8);
-        assert_eq!(fields_at(&open, 0xa1..0xa8), Some(0xa1));
+        assert_eq!(fields_at(&bool_at(0xa1), false, 0xa1..0xa8), Some(0xa1));
+        assert_eq!(fields_at(&bool_at(0xa4), false, 0xa1..0xa8), Some(0xa4));
+        assert_eq!(fields_at(&bool_at(0xa8), false, 0xa1..0xa8), None);
+        assert_eq!(fields_at(&bool_at(0xa8), false, 0xa8..0xa8), None);
+        assert_eq!(fields_at(&bool_at(0xa8), true, 0xa1..0xa8), Some(0xa1));
     }
 
     #[test]

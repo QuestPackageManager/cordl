@@ -20,6 +20,7 @@ use names::TypeNames;
 mod build;
 mod dsl;
 mod krate;
+mod layout;
 mod layout_tests;
 mod model;
 mod names;
@@ -43,10 +44,10 @@ pub fn run_rust(
     let unique_contexts = contexts
         .map(|(tag, context)| (module_path(*tag, metadata), context))
         .unique_by(|(module, _)| module.clone());
-    let modules: krate::Modules = unique_contexts
+    let mut modules: krate::Modules = unique_contexts
         .map(|(module, context)| Ok((module, build_types(context, &names, metadata)?)))
         .collect::<Result<_>>()?;
-    build::warn_open_parents(modules.values().flatten());
+    layout::complete(&mut modules);
 
     info!("Writing the crate");
     krate::write(root, &modules)?;
