@@ -2,25 +2,39 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fmt::Write as _,
+    fmt::Write,
     fs,
-    io::{BufWriter, Write as _},
     path::{Path, PathBuf},
 };
 
 use ahash::AHashSet;
 use color_eyre::eyre::{ContextCompat, Result, ensure};
-use itertools::Itertools;
+use itertools::{Itertools, chain};
 
 use super::{model::RustType, names::namespace_feature};
 
 /// Files of the crate that are the same for every game.
 const STATIC_FILES: [(&str, &str); 5] = [
-    ("rust-toolchain.toml", include_str!("../../../cordl_internals_rs/rust-toolchain.toml")),
-    ("src/__cordl/mod.rs", include_str!("../../../cordl_internals_rs/glue/mod.rs")),
-    ("src/__cordl/dsl.rs", include_str!("../../../cordl_internals_rs/glue/dsl.rs")),
-    ("src/__cordl/dev.rs", include_str!("../../../cordl_internals_rs/glue/dev.rs")),
-    ("src/__cordl/release.rs", include_str!("../../../cordl_internals_rs/glue/release.rs")),
+    (
+        "rust-toolchain.toml",
+        include_str!("../../../cordl_internals_rs/rust-toolchain.toml"),
+    ),
+    (
+        "src/__cordl/mod.rs",
+        include_str!("../../../cordl_internals_rs/glue/mod.rs"),
+    ),
+    (
+        "src/__cordl/dsl.rs",
+        include_str!("../../../cordl_internals_rs/glue/dsl.rs"),
+    ),
+    (
+        "src/__cordl/dev.rs",
+        include_str!("../../../cordl_internals_rs/glue/dev.rs"),
+    ),
+    (
+        "src/__cordl/release.rs",
+        include_str!("../../../cordl_internals_rs/glue/release.rs"),
+    ),
 ];
 const LIB: &str = include_str!("../../../cordl_internals_rs/lib_template.rs");
 const CARGO: &str = include_str!("../../../cordl_internals_rs/Cargo_template.toml");
@@ -42,39 +56,31 @@ pub fn write(root: &Path, modules: &Modules) -> Result<()> {
     if source.exists() {
         fs::remove_dir_all(&source)?;
     }
-    for (path, contents) in STATIC_FILES {
-        write_file(&root.join(path), contents)?;
-    }
-    for (module, types) in modules {
-        write_types(&source.join(with_mod_suffix(module)), types)?;
-    }
     let gated = gated_modules(modules);
-    for (path, contents) in module_files(modules.keys(), &gated) {
-        write_file(&source.join(path), &contents)?;
+    let cargo_toml = (root.join("Cargo.toml"), cargo_toml(modules, &gated)?);
+
+    let static_files = STATIC_FILES.map(|(path, contents)| (root.join(path), contents.to_owned()));
+    // Printed one at a time, because together they are large.
+    let type_files = modules.iter().map(|(module, types)| {
+        let path = source.join(format!("{}_mod.rs", module.display()));
+        // `__il` (libil2cpp) and the glue's helpers.
+        (
+            path,
+            format!(
+                "use crate::__cordl::prelude::*;\n{}",
+                types.iter().format("")
+            ),
+        )
+    });
+    let module_files = module_files(modules.keys(), &gated)
+        .into_iter()
+        .map(|(path, contents)| (source.join(path), contents));
+
+    for (path, contents) in chain!(static_files, type_files, module_files, [cargo_toml]) {
+        fs::create_dir_all(path.parent().context("a file needs a directory")?)?;
+        fs::write(path, contents)?;
     }
-    write_file(&root.join("Cargo.toml"), &cargo_toml(modules, &gated)?)
-}
-
-fn write_file(path: &Path, contents: &str) -> Result<()> {
-    fs::create_dir_all(path.parent().context("a file needs a directory")?)?;
-    Ok(fs::write(path, contents)?)
-}
-
-fn write_types(path: &Path, types: &[RustType]) -> Result<()> {
-    fs::create_dir_all(path.parent().context("a file needs a directory")?)?;
-    let mut file = BufWriter::new(fs::File::create(path)?);
-    // `__il` (libil2cpp) and the glue's helpers.
-    writeln!(file, "use crate::__cordl::prelude::*;")?;
-    for ty in types {
-        write!(file, "{ty}")?;
-    }
-    Ok(file.flush()?)
-}
-
-/// The file of a module that holds types.
-fn with_mod_suffix(module: &Path) -> PathBuf {
-    let name = module.file_name().unwrap_or_default().to_string_lossy();
-    module.with_file_name(format!("{name}_mod.rs"))
+    Ok(())
 }
 
 /// The modules that get a feature: each one with types, and the namespaces
@@ -99,11 +105,18 @@ fn module_files<'a>(
     let mut directories: BTreeMap<&Path, BTreeMap<PathBuf, (&Path, bool)>> = BTreeMap::new();
     let mut add = |file: PathBuf, module: &'a Path, is_namespace| {
         let directory = module.parent().unwrap_or(Path::new(""));
-        directories.entry(directory).or_default().insert(file, (module, is_namespace));
+        directories
+            .entry(directory)
+            .or_default()
+            .insert(file, (module, is_namespace));
     };
     for module in modules {
-        add(with_mod_suffix(module), module, false);
-        for namespace in module.ancestors().skip(1).filter(|path| !path.as_os_str().is_empty()) {
+        add(format!("{}_mod.rs", module.display()).into(), module, false);
+        for namespace in module
+            .ancestors()
+            .skip(1)
+            .filter(|path| !path.as_os_str().is_empty())
+        {
             add(namespace.to_owned(), namespace, true);
         }
     }
@@ -111,7 +124,11 @@ fn module_files<'a>(
     let mut files = BTreeMap::new();
     for (directory, entries) in directories {
         let is_root = directory.as_os_str().is_empty();
-        let mut contents = if is_root { LIB.to_owned() } else { String::new() };
+        let mut contents = if is_root {
+            LIB.to_owned()
+        } else {
+            String::new()
+        };
         for (file, (module, is_namespace)) in entries {
             let name = file.file_stem().unwrap_or_default().to_string_lossy();
             // A module that has only compiler generated types has no feature.
@@ -128,7 +145,10 @@ fn module_files<'a>(
             }
             .expect("writing to a string can't fail");
         }
-        files.insert(directory.join(if is_root { "lib.rs" } else { "mod.rs" }), contents);
+        files.insert(
+            directory.join(if is_root { "lib.rs" } else { "mod.rs" }),
+            contents,
+        );
     }
     files
 }
@@ -141,8 +161,16 @@ fn cargo_toml(modules: &Modules, gated: &AHashSet<&Path>) -> Result<String> {
             // The definition needs the module it is in, and the methods need
             // the definition.
             for (feature, needs, also) in [
-                (&ty.name.def_feature, &ty.def_needs, namespace_feature(module)),
-                (&ty.name.impl_feature, &ty.impl_needs, ty.name.def_feature.clone()),
+                (
+                    &ty.name.def_feature,
+                    &ty.def_needs,
+                    namespace_feature(module),
+                ),
+                (
+                    &ty.name.impl_feature,
+                    &ty.impl_needs,
+                    ty.name.def_feature.clone(),
+                ),
             ] {
                 features
                     .entry(feature.clone())
@@ -152,18 +180,28 @@ fn cargo_toml(modules: &Modules, gated: &AHashSet<&Path>) -> Result<String> {
     }
     for module in gated {
         let feature = namespace_feature(module);
-        let parent = module.parent().filter(|parent| !parent.as_os_str().is_empty());
-        ensure!(!features.contains_key(&feature), "a type has the name of the feature {feature}");
+        let parent = module
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty());
+        ensure!(
+            !features.contains_key(&feature),
+            "a type has the name of the feature {feature}"
+        );
         features.insert(feature, parent.map(namespace_feature).into_iter().collect());
     }
 
     let features = features
         .iter()
         .map(|(name, needs)| {
-            format!("\"{name}\" = [{}]", needs.iter().map(|f| format!("\"{f}\"")).join(", "))
+            format!(
+                "\"{name}\" = [{}]",
+                needs.iter().map(|f| format!("\"{f}\"")).join(", ")
+            )
         })
         .join("\n");
-    Ok(CARGO.replace("#il2cpp_features", IL2CPP_FEATURES).replace("#cordl_features", &features))
+    Ok(CARGO
+        .replace("#il2cpp_features", IL2CPP_FEATURES)
+        .replace("#cordl_features", &features))
 }
 
 #[cfg(test)]
@@ -172,13 +210,18 @@ mod tests {
 
     #[test]
     fn module_files_have_gated_mod_lines() {
-        let modules = [PathBuf::from("HMUI/UI/Image"), PathBuf::from("HMUI/_Module_")];
+        let modules = [
+            PathBuf::from("HMUI/UI/Image"),
+            PathBuf::from("HMUI/_Module_"),
+        ];
         let gated = ["HMUI/UI/Image", "HMUI/UI", "HMUI"].map(Path::new).into();
         let files = module_files(modules.iter(), &gated);
 
         let root = &files[Path::new("lib.rs")];
         assert!(root.starts_with(LIB));
-        assert!(root.ends_with("// namespace HMUI;\n#[cfg(feature = \"ns_HMUI\")]\npub mod HMUI;\n"));
+        assert!(
+            root.ends_with("// namespace HMUI;\n#[cfg(feature = \"ns_HMUI\")]\npub mod HMUI;\n")
+        );
         assert_eq!(
             files[Path::new("HMUI/mod.rs")],
             "// namespace UI;\n#[cfg(feature = \"ns_HMUI+UI\")]\npub mod UI;\n\

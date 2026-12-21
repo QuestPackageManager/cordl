@@ -9,7 +9,8 @@ use itertools::Itertools;
 use crate::{
     data::name_components::NameComponents,
     generate::{
-        cs_context_collection::TypeContextCollection, cs_type::CsType, cs_type_tag::CsTypeTag,
+        cs_context_collection::TypeContextCollection, cs_members::CsGenericContainer,
+        cs_type::CsType, cs_type_tag::CsTypeTag,
     },
 };
 
@@ -47,11 +48,7 @@ impl TypeName {
         let impl_feature = feature(&name.clone().remove_generics().combine_all());
         Self {
             path: format!("crate::{module}::{}", ident(&nested_name)),
-            generics: cs
-                .generic_container
-                .iter()
-                .flat_map(|container| container.just_names().cloned())
-                .collect(),
+            generics: generics(cs.generic_container.as_ref()),
             cs_name: name.name.clone(),
             cs_lookup: (namespace, name.declaring_name()),
             def_feature: format!("cordl_class_{impl_feature}"),
@@ -88,14 +85,11 @@ impl TypeNames {
     pub fn get(&self, tag: CsTypeTag) -> Result<&TypeName> {
         self.0.get(&tag).with_context(|| format!("no Rust type for {tag:?}"))
     }
+}
 
-    /// The types in `tags` that have a Rust type.
-    pub fn visible<'a>(
-        &'a self,
-        tags: impl IntoIterator<Item = &'a CsTypeTag>,
-    ) -> impl Iterator<Item = &'a TypeName> {
-        tags.into_iter().filter_map(|tag| self.0.get(tag)).filter(|name| !name.is_hidden)
-    }
+/// The names of the type parameters of a type or method.
+pub fn generics(container: Option<&CsGenericContainer>) -> Vec<String> {
+    container.into_iter().flat_map(|c| c.just_names().cloned()).collect()
 }
 
 /// The module that holds a type and the ones nested in it, such as
@@ -131,12 +125,11 @@ pub fn namespace_feature(module: &Path) -> String {
 
 /// `name`, with a number added if it is taken.
 pub fn unique_name(used: &mut AHashSet<String>, name: String) -> String {
-    let unique = std::iter::once(name.clone())
-        .chain((1..).map(|suffix| format!("{name}_{suffix}")))
-        .find(|name| !used.contains(name))
-        .expect("the numbers never end");
-    used.insert(unique.clone());
-    unique
+    let numbered = (1..).map(|suffix| format!("{name}_{suffix}"));
+    std::iter::once(name.clone())
+        .chain(numbered)
+        .find(|name| used.insert(name.clone()))
+        .expect("the numbers never end")
 }
 
 /// The Rust name of the overload at `index`, from the parameter types of all
@@ -210,7 +203,7 @@ fn is_reserved(name: &str) -> bool {
         | "unreachable" | "unimplemented" | "todo" | "trait" | "impl" | "ref" | "mut" | "as" | "use" | "pub"
         | "Ok" | "Err" | "ffi" | "c_void" | "c_char" | "c_uchar" | "c_schar" | "c_short" | "c_ushort"
         | "c_int" | "c_uint" | "c_long" | "c_ulong" | "c_longlong" | "c_ulonglong" | "c_float" | "c_double"
-        | "where" | "Self" | "async" | "await" | "move" | "dyn" | "super" | "crate" | "mod" | "let" | "fn" | "in"
+        | "where" | "Self" | "async" | "await" | "move" | "dyn" | "super" | "crate" | "let" | "fn" | "in"
         | "priv" | "box" | "loop" | "final" | "macro" | "override" | "self" | "gen" | "_" |
         // networking headers
         "EPERM"

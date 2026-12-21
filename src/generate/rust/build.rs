@@ -10,7 +10,7 @@ use itertools::Itertools;
 use crate::{
     data::type_resolver::ResolvedTypeData,
     generate::{
-        cs_members::{CSMethodFlags, CsField, CsGenericContainer, CsMethod, CsParam, CsValue},
+        cs_members::{CSMethodFlags, CsField, CsMethod, CsParam, CsValue},
         cs_type::CsType,
         metadata::CordlMetadata,
         offsets::{self, SizeAndAlignment},
@@ -22,7 +22,7 @@ use super::{
     model::{
         Kind, MethodKind, ParentLayout, RustConst, RustField, RustMethod, RustNestedType, RustParam, RustType,
     },
-    names::{TypeName, TypeNames, ident, overload_name, unique_name},
+    names::{TypeName, TypeNames, generics, ident, overload_name, unique_name},
     resolver::{Need, Resolver, primitive},
     types::RustTy,
 };
@@ -220,9 +220,9 @@ impl Builder<'_, '_> {
     }
 
     fn nested_types(&self) -> Vec<RustNestedType> {
-        self.resolver
-            .names
-            .visible(&self.cs.nested_types)
+        let names = self.cs.nested_types.iter().filter_map(|tag| self.resolver.names.get(*tag).ok());
+        names
+            .filter(|nested| !nested.is_hidden)
             .map(|nested| RustNestedType {
                 is_pub: !nested.is_interface,
                 name: match ident(&nested.cs_name) {
@@ -377,10 +377,6 @@ fn fields_at(first: &CsField, is_open: bool, padding: Range<u32>) -> Option<u32>
     // not known. Start right after the parent's fields and let Rust align it.
     let start = if is_open { padding.start } else { first.offset? };
     padding.contains(&start).then_some(start)
-}
-
-fn generics(container: Option<&CsGenericContainer>) -> Vec<String> {
-    container.into_iter().flat_map(|c| c.just_names().cloned()).collect()
 }
 
 /// The value of a constant as a Rust expression.

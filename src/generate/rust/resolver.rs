@@ -1,5 +1,5 @@
 use ahash::AHashSet;
-use brocolib::{global_metadata::GenericParameterIndex, runtime_metadata::Il2CppTypeEnum};
+use brocolib::runtime_metadata::Il2CppTypeEnum;
 use color_eyre::eyre::{ContextCompat, Result, bail};
 use itertools::Itertools;
 
@@ -73,7 +73,10 @@ impl Resolver<'_, '_> {
             },
             ResolvedTypeData::Blacklisted(tag) => self.opaque(*tag)?,
             ResolvedTypeData::GenericArg(index, _)
-            | ResolvedTypeData::GenericMethodArg(_, index, _) => self.type_parameter(*index),
+            | ResolvedTypeData::GenericMethodArg(_, index, _) => {
+                let metadata = self.metadata.metadata;
+                RustTy::plain(metadata.global_metadata.generic_parameters[*index].name(metadata))
+            }
             ResolvedTypeData::Primitive(String) => RustTy::runtime("Il2CppString", vec![]).gc(),
             ResolvedTypeData::Primitive(Object) => RustTy::object().gc(),
             ResolvedTypeData::Primitive(Void) => RustTy::runtime("Void", vec![]),
@@ -133,12 +136,6 @@ impl Resolver<'_, '_> {
             return Ok(RustTy::OpaqueValue { size });
         }
         Ok(RustTy::OpaqueObject)
-    }
-
-    fn type_parameter(&self, index: GenericParameterIndex) -> RustTy {
-        let metadata = self.metadata.metadata;
-        let parameter = &metadata.global_metadata.generic_parameters[index];
-        RustTy::plain(parameter.name(metadata))
     }
 }
 

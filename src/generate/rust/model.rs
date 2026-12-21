@@ -19,6 +19,7 @@ pub struct RustType {
     pub impl_needs: AHashSet<String>,
 }
 
+#[derive(Clone)]
 pub enum Kind {
     Class {
         parent: RustTy,
@@ -40,6 +41,7 @@ pub enum Kind {
 }
 
 /// How the struct of a class makes room for the fields of its parent.
+#[derive(Clone)]
 pub enum ParentLayout {
     /// The parent is the first field.
     Embedded,
@@ -48,9 +50,10 @@ pub enum ParentLayout {
     /// The size of the parent depends on a type parameter. These are all the
     /// fields after the given offset, where the last parent without type
     /// arguments ends.
-    Repeated(u32, Vec<RustField>),
+    Inlined(u32, Vec<RustField>),
 }
 
+#[derive(Clone)]
 pub struct RustField {
     pub is_pub: bool,
     pub name: String,

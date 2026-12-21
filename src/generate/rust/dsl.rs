@@ -55,7 +55,7 @@ fn write_header(f: &mut Formatter<'_>, ty: &RustType) -> fmt::Result {
             match layout {
                 ParentLayout::Embedded => Ok(()),
                 ParentLayout::FieldsAt(offset) => write!(f, ", fields_at = {offset:#x}"),
-                ParentLayout::Repeated(start, fields) => {
+                ParentLayout::Inlined(start, fields) => {
                     writeln!(f, ", parent_fields = {start:#x} {{")?;
                     for field in fields {
                         writeln!(f, "        {}: {},", field.name, field.ty)?;
@@ -67,9 +67,9 @@ fn write_header(f: &mut Formatter<'_>, ty: &RustType) -> fmt::Result {
     }
 }
 
-/// Explains the classes that repeat the fields of their parent.
+/// Explains the classes that inline the fields of their parent.
 fn write_comment(f: &mut Formatter<'_>, ty: &RustType) -> fmt::Result {
-    if let Kind::Class { parent, layout: ParentLayout::Repeated(..), .. } = &ty.kind {
+    if let Kind::Class { parent, layout: ParentLayout::Inlined(..), .. } = &ty.kind {
         writeln!(f, "// The parent, `{parent}`,")?;
         writeln!(f, "// stores a type parameter, so where it ends is different for each type.")?;
         writeln!(f, "// IL2CPP puts the fields of this class right after that. `parent_fields`")?;
@@ -262,7 +262,7 @@ cordl_type! {
             (Kind::Enum { repr: "u8" }, "enum Foo: u8 {}"),
             (class(ParentLayout::Embedded), "class Foo: Bar {}"),
             (
-                class(ParentLayout::Repeated(0x10, vec![value])),
+                class(ParentLayout::Inlined(0x10, vec![value])),
                 "class Foo: Bar, parent_fields = 0x10 {\n        a: T,\n    } {}",
             ),
         ] {

@@ -13,20 +13,9 @@ use super::{
 /// Fills in what `build` could not know.
 pub fn complete(modules: &mut Modules) {
     let types = Types(modules.values().flatten().map(|ty| (ty.name.path.as_str(), ty)).collect());
-    let layouts: Vec<_> = modules.values().flatten().map(|ty| types.repeated_parent(ty)).collect();
-    let defaults: Vec<_> = modules.values().flatten().map(|ty| types.has_default(ty)).collect();
-
-    let types = modules.values_mut().flatten();
-    for ((ty, new_layout), new_default) in types.zip(layouts).zip(defaults) {
-        match &mut ty.kind {
-            Kind::Class { layout, .. } => {
-                if let Some(new_layout) = new_layout {
-                    *layout = new_layout;
-                }
-            }
-            Kind::Struct { has_default, .. } => *has_default = new_default,
-            _ => {}
-        }
+    let kinds: Vec<Kind> = modules.values().flatten().map(|ty| types.complete_kind(ty)).collect();
+    for (ty, kind) in modules.values_mut().flatten().zip(kinds) {
+        ty.kind = kind;
     }
 }
 
@@ -34,13 +23,27 @@ pub fn complete(modules: &mut Modules) {
 struct Types<'a>(AHashMap<&'a str, &'a RustType>);
 
 impl Types<'_> {
+    fn complete_kind(&self, ty: &RustType) -> Kind {
+        let mut kind = ty.kind.clone();
+        match &mut kind {
+            Kind::Class { layout, .. } => {
+                if let Some(inlined) = self.inline_parent(ty) {
+                    *layout = inlined;
+                }
+            }
+            Kind::Struct { has_default, .. } => *has_default = self.has_default(ty),
+            Kind::Interface | Kind::Enum { .. } => {}
+        }
+        kind
+    }
+
     /// The fields of the parents, if their size depends on a type parameter
     /// of `ty`. Then no one offset is right for the class's own fields.
     ///
     /// In `class A<T> { T value; bool flag; }` and `class B<T> : A<T> { int
     /// mine; }`, `mine` is at 0x14 if `T` is `bool` and at 0x1c if it is
     /// `long`.
-    fn repeated_parent(&self, ty: &RustType) -> Option<ParentLayout> {
+    fn inline_parent(&self, ty: &RustType) -> Option<ParentLayout> {
         let Kind::Class { parent, parent_end, .. } = &ty.kind else { return None };
         if ty.fields.is_empty() {
             return None;
@@ -53,7 +56,7 @@ impl Types<'_> {
             name: unique_name(&mut used, format!("__cordl_parent_{name}")),
             ty,
         });
-        is_open.then(|| ParentLayout::Repeated(start, fields.collect()))
+        is_open.then(|| ParentLayout::Inlined(start, fields.collect()))
     }
 
     /// The fields of `class` and its parents, down to the first one without
@@ -122,7 +125,7 @@ mod tests {
     }
 
     #[test]
-    fn open_parents_are_repeated() {
+    fn open_parents_are_inlined() {
         let mut modules = Modules::from([(
             "HMUI".into(),
             vec![
@@ -134,18 +137,18 @@ mod tests {
         )]);
         complete(&mut modules);
         let types = &modules[Path::new("HMUI")];
-        let repeated = |ty: &RustType| match &ty.kind {
-            Kind::Class { layout: ParentLayout::Repeated(start, fields), .. } => {
+        let inlined = |ty: &RustType| match &ty.kind {
+            Kind::Class { layout: ParentLayout::Inlined(start, fields), .. } => {
                 Some((*start, fields.iter().map(|f| format!("{}: {}", f.name, f.ty)).collect()))
             }
             _ => None::<(u32, Vec<String>)>,
         };
-        assert_eq!(repeated(&types[0]), None);
+        assert_eq!(inlined(&types[0]), None);
         let a = ["__cordl_parent_value: T", "__cordl_parent_flag: bool"].map(str::to_owned);
-        assert_eq!(repeated(&types[1]), Some((0x10, a.to_vec())));
+        assert_eq!(inlined(&types[1]), Some((0x10, a.to_vec())));
         let b = [a.to_vec(), vec!["__cordl_parent_value_1: i32".to_owned()]].concat();
-        assert_eq!(repeated(&types[2]), Some((0x10, b)));
-        assert_eq!(repeated(&types[3]), None);
+        assert_eq!(inlined(&types[2]), Some((0x10, b)));
+        assert_eq!(inlined(&types[3]), None);
     }
 
     #[test]
