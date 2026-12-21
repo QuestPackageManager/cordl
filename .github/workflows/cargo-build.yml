@@ -24,6 +24,24 @@ jobs:
     - uses: actions/checkout@v3
     - name: Get the Unity projects to test on
       run: git submodule update --init --depth 1 tests/binaries/${{ matrix.il2cpp }}
+    # The Rust backend's layout tests build libil2cpp, whose v39 bindings are
+    # generated with bindgen over the headers QPM2 restores.
+    # qpm-action reads a package's qpm2.json to resolve its NDK and version, so
+    # give it a bare one in a runner-local directory (cordl itself has none).
+    - name: Set up qpm-action's package
+      run: |
+        mkdir -p .qpm-ci
+        printf '{ "configVersion": "2.0.0", "id": "cordl-ci", "version": "0.0.0" }\n' > .qpm-ci/qpm2.json
+    - name: Install qpm2
+      id: qpm
+      uses: Fernthedev/qpm-action@v2
+      with:
+        workflow_token: ${{ secrets.GITHUB_TOKEN }}
+        package_path: .qpm-ci
+        restore: false
+    - name: Tell libil2cpp's build script where qpm2 is
+      if: matrix.il2cpp == 'il2cpp_v39'
+      run: echo "QPM2_PATH=${{ steps.qpm.outputs.qpm_path }}" >> "$GITHUB_ENV"
     - name: Build
       run: cargo build --verbose $FEATURES
     - name: Run tests
