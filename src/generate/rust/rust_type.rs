@@ -1,4 +1,7 @@
-use std::{collections::HashSet, ops::Deref};
+use std::{
+    collections::HashSet,
+    ops::{Deref, Range},
+};
 
 use brocolib::runtime_metadata::Il2CppTypeEnum;
 use itertools::Itertools;
@@ -15,7 +18,7 @@ use crate::{
         },
         cs_type::CsType,
         cs_type_tag::CsTypeTag,
-        offsets::SizeInfo,
+        offsets::{self, SizeInfo},
     },
 };
 
@@ -98,6 +101,27 @@ impl RustTypeRequirements {
 }
 
 #[derive(Clone)]
+pub struct Parent {
+    pub ty: RustNameComponents,
+    /// Where this class's own fields start, if that is inside the parent's
+    /// tail padding.
+    pub fields_at: Option<u32>,
+}
+
+/// Where the fields of a class start, given its first field and the padding
+/// of its parent, if they start in that padding. A Rust struct can't place a
+/// field in the padding of the one before it, so `cordl_type!` has to know.
+fn fields_at(first: &CsField, padding: Range<u32>) -> Option<u32> {
+    let start = match first.field_ty.data {
+        // The offset is a guess for an open `T`, whose alignment is not known.
+        // Start right after the parent's fields and let Rust align it.
+        ResolvedTypeData::GenericArg(..) => padding.start,
+        _ => first.offset?,
+    };
+    padding.contains(&start).then_some(start)
+}
+
+#[derive(Clone)]
 pub struct RustType {
     // TODO: union
     pub fields: Vec<RustField>,
@@ -120,7 +144,7 @@ pub struct RustType {
     /// Unlocks only the class definition and traits
     pub def_feature: String,
 
-    pub parent: Option<RustNameComponents>,
+    pub parent: Option<Parent>,
     pub backing_type_enum: Option<RustNameComponents>,
 
     pub cs_name_components: NameComponents,
@@ -223,7 +247,7 @@ impl RustType {
         if cs_type.is_interface || cs_type.namespace() == "System" && cs_type.name() == "Object" {
             self.make_object_parent();
         } else {
-            self.make_parent(cs_type.parent.as_ref(), name_resolver);
+            self.make_parent(&cs_type, name_resolver);
         }
 
         self.make_nested_types(&cs_type.nested_types, name_resolver);
@@ -275,30 +299,33 @@ impl RustType {
 
     fn make_parent(
         &mut self,
-        parent: Option<&ResolvedType>,
+        cs_type: &CsType,
         name_resolver: &RustNameResolver<'_, '_>,
     ) {
         if self.is_value_type || self.is_enum_type {
             return;
         }
 
-        let Some(parent) = parent else { return };
-        let parent = name_resolver
+        let Some(parent) = &cs_type.parent else { return };
+        let padding = offsets::parent_tail_padding(name_resolver.cordl_metadata, parent.ty);
+        let first = cs_type.fields.iter().find(|f| f.instance && !f.is_const);
+        let fields_at = first.and_then(|first| fields_at(first, padding));
+        let ty = name_resolver
             .resolve_name(self, parent, TypeUsage::TypeName, false, true)
             .with_no_prefix();
-        self.parent = Some(parent);
+        self.parent = Some(Parent { ty, fields_at });
     }
     fn make_object_parent(&mut self) {
         if self.is_value_type || self.is_enum_type {
             return;
         }
 
-        let parent = RustNameComponents {
+        let ty = RustNameComponents {
             name: "Il2CppObject".to_string(),
             namespace: Some("__il".to_string()),
             ..Default::default()
         };
-        self.parent = Some(parent);
+        self.parent = Some(Parent { ty, fields_at: None });
     }
 
     fn make_nested_types(

@@ -50,7 +50,12 @@ fn write_type(f: &mut Formatter<'_>, ty: &RustType) -> fmt::Result {
     let name = ty.rs_name_with_generics();
     match &ty.parent {
         _ if ty.is_interface => write!(f, "    interface {name}")?,
-        Some(parent) => write!(f, "    class {name}: {}", tokens(&parent.to_type_path_token()))?,
+        Some(parent) => {
+            write!(f, "    class {name}: {}", tokens(&parent.ty.to_type_path_token()))?;
+            if let Some(offset) = parent.fields_at {
+                write!(f, ", fields_at = {offset:#x}")?;
+            }
+        }
         None => write!(f, "    struct {name}")?,
     }
     let sections = [

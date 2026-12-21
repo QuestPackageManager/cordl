@@ -1,4 +1,4 @@
-use core::mem;
+use core::{mem, ops::Range};
 
 use crate::TypeDefinitionIndex;
 use crate::generate::cs_type_tag::CsTypeTag;
@@ -436,6 +436,13 @@ fn get_offset_of_type_table(
     } else {
         None
     }
+}
+
+/// The bytes at the end of a parent class that hold none of its fields. IL2CPP
+/// places the first fields of a derived class there if they fit.
+pub fn parent_tail_padding(metadata: &CordlMetadata<'_>, parent: usize) -> Range<u32> {
+    let parent = get_parent_sa(metadata, parent, None);
+    parent.actual_size as u32..parent.size as u32
 }
 
 fn get_parent_sa(

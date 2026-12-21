@@ -26,6 +26,8 @@
 //! - `il2cpp` gives the namespace and name to look the class up by. `feature`
 //!   compiles the constants, nested types, methods and interfaces; the rest
 //!   needs only the `#[cfg]` on the call itself.
+//! - `class Foo: Bar, fields_at = 0x61 { .. }` is a class whose fields start in
+//!   the padding at the end of `Bar`.
 //! - Sections come in the order above. Leave out the empty ones.
 //! - `inst` and `virtual` methods take `&mut self`. The number is the vtable
 //!   slot: each call looks up the override the object's class has there.
@@ -43,9 +45,14 @@
 macro_rules! cordl_type {
     (
         #[il2cpp($ns:literal, $cs:literal, feature = $feature:literal)]
-        class $name:ident $(<$($g:ident),+>)? : $parent:ty { $($body:tt)* }
+        class $name:ident $(<$($g:ident),+>)? : $parent:ty $(, fields_at = $fields_at:literal)? {
+            $($body:tt)*
+        }
     ) => {
-        cordl_define! { class [$($($g),+)?] $name, $ns, $cs, $feature, [$parent] { $($body)* } }
+        cordl_define! {
+            class [$($($g),+)?] $name, $ns, $cs, $feature,
+            [$parent $(, $fields_at)?] { $($body)* }
+        }
     };
     (
         #[il2cpp($ns:literal, $cs:literal, feature = $feature:literal)]
@@ -104,22 +111,29 @@ macro_rules! cordl_define {
 /// not use their parameters. Others do not, so that a struct with only
 /// public fields can be written as a literal.
 macro_rules! cordl_layout {
-    ($kind:ident [] $name:ident [$($parent:ty)?] {
-        $($vis:vis $field:ident : $ty:ty),* $(,)?
-    }) => {
+    // IL2CPP can place the first fields of a class in the padding at the end
+    // of its parent, where Rust never places a field after a struct. So keep
+    // only the bytes up to them, and the parent's alignment.
+    ($kind:ident $generics:tt $name:ident [$parent:ty, $fields_at:literal] { $($fields:tt)* }) => {
+        cordl_layout! { $kind $generics $name [] {
+            __cordl_parent: [$parent; 0],
+            __cordl_parent_fields: ::std::mem::MaybeUninit<[u8; $fields_at]>,
+            $($fields)*
+        } }
+    };
+    ($kind:ident $generics:tt $name:ident [$parent:ty] { $($fields:tt)* }) => {
+        cordl_layout! { $kind $generics $name [] { __cordl_parent: $parent, $($fields)* } }
+    };
+    ($kind:ident [] $name:ident [] { $($fields:tt)* }) => {
         cordl_derive! { $kind
-            pub struct $name {
-                $(__cordl_parent: $parent,)?
-                $($vis $field: $ty,)*
-            }
+            pub struct $name { $($fields)* }
         }
     };
-    ($kind:ident [$($g:ident),+] $name:ident [$($parent:ty)?] {
+    ($kind:ident [$($g:ident),+] $name:ident [] {
         $($vis:vis $field:ident : $ty:ty),* $(,)?
     }) => {
         cordl_derive! { $kind
             pub struct $name<$($g: ::quest_hook::libil2cpp::Type),+> {
-                $(__cordl_parent: $parent,)?
                 $($vis $field: $ty,)*
                 __cordl_phantom: ::std::marker::PhantomData<($($g,)+)>,
             }
@@ -202,7 +216,10 @@ macro_rules! cordl_traits {
         cordl_value_type!([$($g),*] $name<$($g),*>, $ns, $cs);
         cordl_this_arg!([$($g),*] $name<$($g),*>);
     };
-    ($kind:ident [$($g:ident),*] $name:ident [$parent:ty], $ns:literal, $cs:literal) => {
+    (
+        $kind:ident [$($g:ident),*] $name:ident [$parent:ty $(, $fields_at:literal)?],
+        $ns:literal, $cs:literal
+    ) => {
         cordl_ref_type!([$($g),*] $name<$($g),*>, $ns, $cs);
         cordl_parent!([$($g),*] $name<$($g),*> => $parent);
     };
@@ -568,19 +585,25 @@ macro_rules! cordl_this_arg {
 
 /// `Deref`/`DerefMut` to the parent class, and `AsRef`/`AsMut<Il2CppObject>`
 /// through it. quest_hook implements `RefType` for any type with those.
+///
+/// The parent starts where the object does. A field of the object can be in
+/// the parent's padding (see [`cordl_layout!`]), so do not write a whole
+/// parent through the `&mut`, such as with `std::mem::swap`.
 macro_rules! cordl_parent {
     ([$($g:ident),*] $ty:ty => $parent:ty) => {
         impl<$($g: ::quest_hook::libil2cpp::Type),*> ::std::ops::Deref for $ty {
             type Target = $parent;
             #[inline]
             fn deref(&self) -> &$parent {
-                &self.__cordl_parent
+                const { assert!(::std::mem::size_of::<Self>() >= ::std::mem::size_of::<$parent>()) };
+                unsafe { &*::std::ptr::from_ref(self).cast::<$parent>() }
             }
         }
         impl<$($g: ::quest_hook::libil2cpp::Type),*> ::std::ops::DerefMut for $ty {
             #[inline]
             fn deref_mut(&mut self) -> &mut $parent {
-                &mut self.__cordl_parent
+                const { assert!(::std::mem::size_of::<Self>() >= ::std::mem::size_of::<$parent>()) };
+                unsafe { &mut *::std::ptr::from_mut(self).cast::<$parent>() }
             }
         }
         impl<$($g: ::quest_hook::libil2cpp::Type),*> ::std::convert::AsRef<::quest_hook::libil2cpp::Il2CppObject> for $ty {
