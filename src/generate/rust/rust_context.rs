@@ -145,6 +145,8 @@ impl RustContext {
             .sorted()
             .collect();
 
+        // `__il` (quest_hook::libil2cpp) and the glue's helpers.
+        writeln!(typedef_writer, "use crate::__cordl::prelude::*;")?;
         for m in modules {
             writeln!(typedef_writer, "use {m};")?;
         }
@@ -169,6 +171,13 @@ impl RustContext {
         self.typedef_types.insert(new_rs_ty.self_tag, new_rs_ty);
     }
 
+    /// This context's file as a module path relative to the source root,
+    /// such as `HMUI/AnimatedSwitchView`. Its `ns_` feature compiles it.
+    pub fn module_path(&self, config: &super::config::RustGenerationConfig) -> Option<PathBuf> {
+        let relative = self.fundamental_path.strip_prefix(&config.source_path).ok()?;
+        Some(module_path_of_file(relative))
+    }
+
     pub fn get_module_path(&self, config: &super::config::RustGenerationConfig) -> String {
         let relative_path =
             pathdiff::diff_paths(&self.fundamental_path, &config.source_path).unwrap();
@@ -183,4 +192,13 @@ impl RustContext {
 
         format!("crate::{module_path}::{module_name}")
     }
+}
+
+/// The module path of a generated file relative to the source root:
+/// `HMUI/AnimatedSwitchView_mod.rs` is `HMUI/AnimatedSwitchView`. The file
+/// holds that type and the types nested in it, like a namespace.
+pub(crate) fn module_path_of_file(relative: &std::path::Path) -> PathBuf {
+    let stem = relative.file_stem().unwrap_or_default().to_string_lossy();
+    let stem = stem.strip_suffix("_mod").unwrap_or(&stem);
+    relative.with_file_name(stem)
 }
