@@ -15,10 +15,7 @@ use crate::generate::{
     cs_type::CsType,
     cs_type_tag::CsTypeTag,
     metadata::CordlMetadata,
-    rust::{
-        rust_members::RustFeature,
-        rust_type::{CustomArc, RustTypeRequirement},
-    },
+    rust::rust_type::RustTypeRequirement,
 };
 
 use super::{
@@ -243,7 +240,7 @@ impl RustContextCollection {
             iter: impl Iterator<Item = &'a RustTypeRequirement>,
             this: &RustContextCollection,
             t_self_tag: &CsTypeTag,
-        ) -> Vec<CustomArc<RustFeature>> {
+        ) -> Vec<String> {
             iter.filter(|o| ***o != *t_self_tag)
                 .filter_map(|req| {
                     let t = this.get_rust_type(**req)?;
@@ -253,10 +250,10 @@ impl RustContextCollection {
                         return None;
                     }
 
-                    match req {
-                        RustTypeRequirement::Definition(_) => t.self_def_feature.clone(),
-                        RustTypeRequirement::Implementation(_) => t.self_impl_feature.clone(),
-                    }
+                    Some(match req {
+                        RustTypeRequirement::Definition(_) => t.def_feature.clone(),
+                        RustTypeRequirement::Implementation(_) => t.impl_feature.clone(),
+                    })
                 })
                 .collect_vec()
         }
@@ -266,8 +263,6 @@ impl RustContextCollection {
             .output_contexts()
             // each context has types
             .flat_map(|c| c.typedef_types.values().map(move |t| (c, t)))
-            // filter out types that have no feature
-            .filter(|(_, t)| t.self_def_feature.is_some() && t.self_impl_feature.is_some())
             .filter(|(_, t)| !t.is_compiler_generated)
             .map(|(c, t)| {
                 let def_dependencies = get_dependencies(
@@ -302,9 +297,7 @@ impl RustContextCollection {
 
         let type_features: HashSet<&str> = dependency_graph
             .iter()
-            .flat_map(|(t, _, _)| [&t.self_def_feature, &t.self_impl_feature])
-            .flatten()
-            .map(|f| f.name.as_str())
+            .flat_map(|(t, _, _)| [t.def_feature.as_str(), &t.impl_feature])
             .collect();
         if let Some((name, _)) = namespace_features
             .iter()
@@ -319,11 +312,11 @@ impl RustContextCollection {
             // combine all features with same name that somehow exist
             .iter()
             .map(|(t, c, (def_features, _))| {
-                let feature_name = t.self_def_feature.as_ref().unwrap().name.clone();
+                let feature_name = t.def_feature.clone();
                 let namespace = c.module_path(config).map(|p| namespace_feature(&p));
                 let dependencies = def_features
                     .iter()
-                    .map(|f| f.name.clone())
+                    .cloned()
                     .chain(namespace)
                     .collect_vec();
                 (feature_name, dependencies)
@@ -336,12 +329,11 @@ impl RustContextCollection {
             .into_iter()
             .filter_map(|(t, _, (_, impl_features))| -> Option<_> {
                 // add the def feature as a dependency
-                let impl_features = std::iter::once(t.self_def_feature.clone()?)
+                let impl_features = std::iter::once(t.def_feature.clone())
                     .chain(impl_features)
-                    .map(|f| f.name.clone())
                     .collect_vec();
 
-                let name = t.self_impl_feature.as_ref()?.name.clone();
+                let name = t.impl_feature.clone();
 
                 Some((name, impl_features))
             })
@@ -396,7 +388,7 @@ impl RustContextCollection {
             .filter(|c| {
                 c.typedef_types
                     .values()
-                    .any(|t| !t.is_compiler_generated && t.self_def_feature.is_some())
+                    .any(|t| !t.is_compiler_generated)
             })
             .filter_map(|c| c.module_path(config))
             .flat_map(|module| {
@@ -534,6 +526,7 @@ impl RustContextCollection {
         std::fs::create_dir_all(&glue_dir)?;
         for (name, contents) in [
             ("mod.rs", include_str!("../../../cordl_internals_rs/glue/mod.rs")),
+            ("dsl.rs", include_str!("../../../cordl_internals_rs/glue/dsl.rs")),
             ("dev.rs", include_str!("../../../cordl_internals_rs/glue/dev.rs")),
             ("release.rs", include_str!("../../../cordl_internals_rs/glue/release.rs")),
         ] {

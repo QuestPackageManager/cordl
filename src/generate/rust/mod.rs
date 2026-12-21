@@ -1,3 +1,4 @@
+mod rust_dsl;
 mod rust_members;
 mod rust_type;
 

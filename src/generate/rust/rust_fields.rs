@@ -1,7 +1,7 @@
 use brocolib::{global_metadata::TypeDefinitionIndex, runtime_metadata::Il2CppTypeEnum};
 use itertools::Itertools;
 use log::warn;
-use quote::{ToTokens, format_ident, quote};
+use quote::{ToTokens, format_ident};
 use syn::parse_quote;
 
 use crate::{
@@ -95,7 +95,7 @@ struct  {
 use super::{
     config::RustGenerationConfig,
     rust_members::{
-        ConstRustField, RustField, RustFunction, RustParam, RustStruct, RustUnion, Visibility,
+        ConstRustField, RustField, Visibility,
     },
     rust_name_resolver::RustNameResolver,
     rust_type::RustType,
@@ -172,105 +172,6 @@ pub(crate) fn handle_referencetype_fields(
         .collect_vec();
 
     handle_instance_fields(cpp_type, &backing_fields, fields, metadata, tdi);
-}
-
-pub fn handle_static_fields(
-    rust_type: &mut RustType,
-    fields: &[CsField],
-    name_resolver: &RustNameResolver,
-    config: &RustGenerationConfig,
-) {
-    let metadata = name_resolver.cordl_metadata;
-
-    let tdi = rust_type.self_tag.get_tdi();
-    let t = tdi.get_type_definition(metadata.metadata);
-
-    // if no fields, skip
-    if t.field_count == 0 {
-        return;
-    }
-
-    return;
-    todo!();
-
-    // we want only static fields
-    // we ignore constants
-    for field_info in fields.iter().filter(|f| !f.instance && !f.is_const) {
-        let f_name = &field_info.name;
-
-        let field_ty_cpp_name = name_resolver.resolve_name(
-            rust_type,
-            &field_info.field_ty,
-            TypeUsage::Field,
-            false,
-            false,
-        );
-        let field_ty_ast = field_ty_cpp_name.to_type_token();
-
-        // non const field
-        // instance field access on ref types is special
-        // ref type instance fields are specially named because the field getters are supposed to be used
-        let f_cpp_name = config.name_rs(f_name);
-
-        let klass_resolver = rust_type.classof_name();
-
-        let getter_call =
-            quote!("return getStaticField<{field_ty_ast}, \"{f_name}\", {klass_resolver}>();");
-
-        let setter_var_name = format_ident!("value");
-        let setter_call = quote!(
-            "setStaticField<{field_ty_ast}, \"{f_name}\", {klass_resolver}>(std::forward<{field_ty_ast}>({setter_var_name}));"
-        );
-
-        let getter_name = format_ident!("getStaticF_{}", f_cpp_name);
-        let setter_name = format_ident!("setStaticF_{}", f_cpp_name);
-
-        let get_return_type = field_ty_cpp_name;
-
-        let getter_decl = RustFunction {
-            name: getter_name.clone(),
-            is_ref: false,
-            is_mut: false,
-            is_self: false,
-            generics: Default::default(),
-
-            feature: None,
-
-            return_type: Some(get_return_type.to_type_token()),
-            params: vec![],
-            visibility: (Visibility::Public),
-            body: Some(parse_quote! {
-                #getter_call
-            }),
-            where_clause: None,
-        };
-
-        let setter_decl = RustFunction {
-            name: setter_name,
-            generics: Default::default(),
-
-            is_ref: false,
-            is_mut: false,
-            is_self: false,
-
-            feature: None,
-
-            return_type: None,
-            params: vec![RustParam {
-                name: setter_var_name,
-                param_type: field_ty_cpp_name.to_type_token(),
-            }],
-            visibility: (Visibility::Public),
-            body: Some(parse_quote!(
-                #setter_call
-            )),
-            where_clause: None,
-        };
-
-        // only push accessors if declaring ref type, or if static field
-        rust_type.methods.push(getter_decl.into());
-        rust_type.methods.push(setter_decl.into());
-    }
 }
 
 /// Renders a [`CsValue`] as a Rust literal expression, for use as a const field's initializer.
@@ -385,11 +286,11 @@ pub(crate) fn handle_const_fields(
             .into_iter()
             .unique_by(|f| f.0.value.to_token_stream().to_string())
         {
-            cpp_type.constants.push(f.0.into());
+            cpp_type.constants.push(f.0);
         }
     } else {
         for f in fields {
-            cpp_type.constants.push(f.0.into());
+            cpp_type.constants.push(f.0);
         }
     }
 }
@@ -434,7 +335,7 @@ fn handle_instance_fields(
                 offset: 0,
             };
 
-            cpp_type.fields.push(size_field.into());
+            cpp_type.fields.push(size_field);
         }
 
         // let u = pack_fields_into_single_union(fields);
@@ -448,113 +349,8 @@ fn handle_instance_fields(
         fields
             .iter()
             .cloned()
-            .for_each(|member| cpp_type.fields.push(member.into()));
+            .for_each(|member| cpp_type.fields.push(member));
     };
-}
-
-// inspired by what il2cpp does for explicitly laid out types
-pub(crate) fn pack_fields_into_single_union(fields: &[RustField]) -> RustUnion {
-    // get the min offset to use as a base for the packed structs
-    let min_offset = fields.iter().map(|f| f.offset).min().unwrap_or(0);
-
-    let packed_structs = fields
-        .iter()
-        .cloned()
-        .flat_map(|field| {
-            let structs = field_into_offset_structs(min_offset, field);
-
-            vec![structs.0, structs.1]
-        })
-        .collect_vec();
-
-    todo!()
-    // let fields = packed_structs
-    //     .into_iter()
-    //     .enumerate()
-    //     .map(|(i, struc)| RustField {
-    //         name: format!("struct{}", i),
-    //         field_type: RustItem::Struct(struc),
-    //         visibility: Visibility::Private,
-    //         offset: 0,
-    //     })
-    //     .collect_vec();
-
-    // RustUnion { fields }
-}
-
-pub(crate) fn field_into_offset_structs(
-    _min_offset: u32,
-    field: RustField,
-) -> (RustStruct, RustStruct) {
-    // il2cpp basically turns each field into 2 structs within a union:
-    // 1 which is packed with size 1, and padded with offset to fit to the end
-    // the other which has the same padding and layout, except this one is for alignment so it's just packed as the parent struct demands
-
-    let actual_offset = field.offset;
-    let padding = field.offset;
-
-    let f_name = &field.name;
-
-    let packed_padding_cpp_name = format!("{f_name}_padding");
-    let alignment_padding_cpp_name = format!("{f_name}_padding_forAlignment");
-    let alignment_cpp_name = format!("{f_name}_forAlignment");
-
-    let packed_padding_field = RustField {
-        name: format_ident!("{}", packed_padding_cpp_name),
-        field_type: parse_quote!([u8; {padding:x}]),
-        visibility: Visibility::Private,
-        offset: actual_offset,
-        // brief_comment: Some(format!("Padding field 0x{padding:x}")),
-        // const_expr: false,
-        // cpp_name: packed_padding_cpp_name,
-        // field_ty: "uint8_t".into(),
-        // offset: Some(*actual_offset),
-        // instance: true,
-        // is_private: false,
-        // readonly: false,
-        // value: None,
-    };
-
-    let alignment_padding_field = RustField {
-        name: format_ident!("{}", alignment_padding_cpp_name),
-        field_type: parse_quote!([u8; #padding]),
-        visibility: Visibility::Private,
-        offset: actual_offset,
-        // brief_comment: Some(format!("Padding field 0x{padding:x} for alignment")),
-        // const_expr: false,
-        // cpp_name: alignment_padding_cpp_name,
-        // field_ty: "uint8_t".into(),
-        // offset: Some(*actual_offset),
-        // instance: true,
-        // is_private: false,
-        // readonly: false,
-        // value: None,
-    };
-
-    let alignment_field = RustField {
-        name: format_ident!("{}", alignment_cpp_name),
-        visibility: Visibility::Private,
-        ..field.clone()
-    };
-
-    let packed_field = RustField {
-        visibility: Visibility::Public,
-        ..field
-    };
-
-    let packed_struct = RustStruct {
-        fields: vec![packed_padding_field.clone(), packed_field.clone()],
-
-        packing: Some(1),
-    };
-
-    let alignment_struct = RustStruct {
-        fields: vec![(alignment_padding_field), (alignment_field)],
-
-        packing: None,
-    };
-
-    (packed_struct, alignment_struct)
 }
 
 fn make_rust_field(

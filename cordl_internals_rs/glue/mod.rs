@@ -2,9 +2,9 @@
 //! into the crate as `src/__cordl/`; edit `cordl_internals_rs/glue/` in
 //! cordl instead.
 //!
-//! The generated files call the macros here instead of spelling out each
-//! lookup and trait impl. That keeps the source small, which is what
-//! rust-analyzer's memory use and rustc's parse time grow with.
+//! Each generated type is one `cordl_type!` call, from `dsl.rs`, instead of
+//! spelling out each lookup and trait impl. That keeps the source small,
+//! which is what rust-analyzer's memory use and rustc's parse time grow with.
 //!
 //! The macros are `macro_rules!`, not proc macros, so rust-analyzer expands
 //! them even with proc macros turned off.
@@ -26,6 +26,9 @@ use std::fmt::Debug;
 use std::sync::{LazyLock, OnceLock, RwLock};
 
 use quest_hook::libil2cpp::{Generics, Il2CppClass, MethodInfo, Type};
+
+#[macro_use]
+mod dsl;
 
 // Pick the dev or release build of the functions; both have the same API.
 #[cfg(not(any(feature = "release_glue", not(debug_assertions))))]
@@ -75,9 +78,8 @@ pub trait MethodCache: Sync {
 /// Cache for a method whose lookup is the same every call: neither its
 /// declaring type nor the method itself is generic.
 ///
-/// Each generated method declares one as a `static`. The name is one letter
-/// because `cordl_call!` writes it into every method. Starts empty, and
-/// holds the `MethodInfo` after the first call.
+/// Each generated method declares one as a `static`. Starts empty, and holds
+/// the `MethodInfo` after the first call.
 pub struct M(OnceLock<&'static MethodInfo>);
 
 impl M {
@@ -239,297 +241,4 @@ fn no_generic_class(namespace: &str, name: &str) -> ! {
 #[inline(never)]
 fn generic_class_failed(namespace: &str, name: &str, e: &dyn Debug) -> ! {
     panic!("failed to instantiate generic class {namespace}.{name}: {e:?}")
-}
-
-/// The body of a generated method or constructor.
-///
-/// - `inst`/`stat`: instance or static method, found by name and signature.
-/// - `virt`/`vval`: virtual or interface method on a reference or value
-///   type, found by vtable slot.
-/// - `new`: constructor.
-///
-/// A `g` prefix (`ginst`, `gstat`, `gnew`) caches per instantiation, for
-/// generic types and generic methods. `<G>` gives the method's own generic
-/// arguments.
-///
-/// Each arm declares the method's own cache `static`, then calls the glue.
-/// `Self` is the generated type: macro bodies see the caller's `Self`. The
-/// `_`s are inferred from the arguments and the return type.
-macro_rules! cordl_call {
-    (inst $(<$g:ty>)? $name:literal, $this:expr, $args:expr) => {{
-        static M: $crate::__cordl::M = $crate::__cordl::M::new();
-        $crate::__cordl::call::<Self, ($($g)?), _, _, _, _>(&M, false, $name, $this, $args)
-    }};
-    (ginst $(<$g:ty>)? $name:literal, $this:expr, $args:expr) => {{
-        static M: $crate::__cordl::GM = $crate::__cordl::GM::new();
-        $crate::__cordl::call::<Self, ($($g)?), _, _, _, _>(&M, false, $name, $this, $args)
-    }};
-    (stat $(<$g:ty>)? $name:literal, $args:expr) => {{
-        static M: $crate::__cordl::M = $crate::__cordl::M::new();
-        $crate::__cordl::call::<Self, ($($g)?), _, _, _, _>(&M, true, $name, (), $args)
-    }};
-    (gstat $(<$g:ty>)? $name:literal, $args:expr) => {{
-        static M: $crate::__cordl::GM = $crate::__cordl::GM::new();
-        $crate::__cordl::call::<Self, ($($g)?), _, _, _, _>(&M, true, $name, (), $args)
-    }};
-    // Virtual calls look the method up every call, so they have no cache.
-    (virt $(<$g:ty>)? $slot:literal, $name:literal, $this:expr, $args:expr) => {
-        $crate::__cordl::call_virtual::<Self, ($($g)?), _, _, _>($slot, $name, $this, $args)
-    };
-    (vval $(<$g:ty>)? $slot:literal, $name:literal, $this:expr, $args:expr) => {
-        $crate::__cordl::call_virtual_value::<Self, ($($g)?), _, _, _, _>(
-            $slot, $name, $this, $args,
-        )
-    };
-    (new $(<$g:ty>)? $args:expr) => {{
-        static M: $crate::__cordl::M = $crate::__cordl::M::new();
-        $crate::__cordl::construct::<Self, ($($g)?), _, _>(&M, $args)
-    }};
-    (gnew $(<$g:ty>)? $args:expr) => {{
-        static M: $crate::__cordl::GM = $crate::__cordl::GM::new();
-        $crate::__cordl::construct::<Self, ($($g)?), _, _>(&M, $args)
-    }};
-}
-
-/// `Type::class`, cached once, or per instantiation for a generic class.
-///
-/// The `fn`s these glue macros write are `#[inline]`, like the generated
-/// methods: they compile only in the crates that call them.
-macro_rules! cordl_class_fn {
-    ([] $ns:literal, $name:literal) => {
-        #[inline]
-        fn class() -> &'static ::quest_hook::libil2cpp::Il2CppClass {
-            static CLASS: $crate::__cordl::ClassCache = $crate::__cordl::ClassCache::new();
-            $crate::__cordl::class(&CLASS, $ns, $name)
-        }
-    };
-    ([$($g:ident),+] $ns:literal, $name:literal) => {
-        #[inline]
-        fn class() -> &'static ::quest_hook::libil2cpp::Il2CppClass {
-            static CLASS: $crate::__cordl::GenericClassCache =
-                $crate::__cordl::GenericClassCache::new();
-            $crate::__cordl::generic_class::<Self, ($($g),+)>(&CLASS, $ns, $name)
-        }
-    };
-}
-
-/// `Type` for a C# reference type (class or interface).
-///
-/// `[T, U]` lists the type's generic parameters (empty if it has none).
-/// The other glue macros take them the same way.
-macro_rules! cordl_ref_type {
-    ([$($g:ident),*] $ty:ty, $ns:literal, $name:literal) => {
-        unsafe impl<$($g: ::quest_hook::libil2cpp::Type),*> ::quest_hook::libil2cpp::Type for $ty {
-            type Held<'a> = ::std::option::Option<&'a mut Self>;
-            type HeldRaw = *mut Self;
-            const NAMESPACE: &'static str = $ns;
-            const CLASS_NAME: &'static str = $name;
-
-            cordl_class_fn!([$($g),*] $ns, $name);
-
-            #[inline]
-
-            fn matches_reference_argument(ty: &::quest_hook::libil2cpp::Il2CppType) -> bool {
-                ty.class()
-                    .is_assignable_from(<Self as ::quest_hook::libil2cpp::Type>::class())
-            }
-            #[inline]
-            fn matches_value_argument(_: &::quest_hook::libil2cpp::Il2CppType) -> bool {
-                false
-            }
-            #[inline]
-            fn matches_reference_parameter(ty: &::quest_hook::libil2cpp::Il2CppType) -> bool {
-                <Self as ::quest_hook::libil2cpp::Type>::class().is_assignable_from(ty.class())
-            }
-            #[inline]
-            fn matches_value_parameter(_: &::quest_hook::libil2cpp::Il2CppType) -> bool {
-                false
-            }
-        }
-    };
-}
-
-/// `Type`, `Argument`, `Parameter`, `Returned` and `Return` for a C# value
-/// type or enum.
-macro_rules! cordl_value_type {
-    ([$($g:ident),*] $ty:ty, $ns:literal, $name:literal) => {
-        unsafe impl<$($g: ::quest_hook::libil2cpp::Type),*> ::quest_hook::libil2cpp::Type for $ty {
-            type Held<'a> = Self;
-            type HeldRaw = Self;
-            const NAMESPACE: &'static str = $ns;
-            const CLASS_NAME: &'static str = $name;
-
-            cordl_class_fn!([$($g),*] $ns, $name);
-
-            #[inline]
-
-            fn matches_value_argument(ty: &::quest_hook::libil2cpp::Il2CppType) -> bool {
-                !ty.is_ref()
-                    && ty
-                        .class()
-                        .is_assignable_from(<Self as ::quest_hook::libil2cpp::Type>::class())
-            }
-            #[inline]
-            fn matches_reference_argument(ty: &::quest_hook::libil2cpp::Il2CppType) -> bool {
-                ty.is_ref()
-                    && ty
-                        .class()
-                        .is_assignable_from(<Self as ::quest_hook::libil2cpp::Type>::class())
-            }
-            #[inline]
-            fn matches_value_parameter(ty: &::quest_hook::libil2cpp::Il2CppType) -> bool {
-                !ty.is_ref()
-                    && <Self as ::quest_hook::libil2cpp::Type>::class()
-                        .is_assignable_from(ty.class())
-            }
-            #[inline]
-            fn matches_reference_parameter(ty: &::quest_hook::libil2cpp::Il2CppType) -> bool {
-                ty.is_ref()
-                    && <Self as ::quest_hook::libil2cpp::Type>::class()
-                        .is_assignable_from(ty.class())
-            }
-        }
-
-        unsafe impl<$($g: ::quest_hook::libil2cpp::Type),*> ::quest_hook::libil2cpp::Argument for $ty {
-            type Type = Self;
-            #[inline]
-            fn matches(ty: &::quest_hook::libil2cpp::Il2CppType) -> bool {
-                <Self as ::quest_hook::libil2cpp::Type>::matches_value_argument(ty)
-            }
-            #[inline]
-            fn class() -> &'static ::quest_hook::libil2cpp::Il2CppClass {
-                <Self as ::quest_hook::libil2cpp::Type>::class()
-            }
-            #[inline]
-            fn invokable(&mut self) -> *mut ::std::ffi::c_void {
-                self as *mut Self as *mut ::std::ffi::c_void
-            }
-        }
-
-        unsafe impl<$($g: ::quest_hook::libil2cpp::Type),*> ::quest_hook::libil2cpp::Parameter for $ty {
-            type Actual = Self;
-            #[inline]
-            fn matches(ty: &::quest_hook::libil2cpp::Il2CppType) -> bool {
-                <Self as ::quest_hook::libil2cpp::Type>::matches_value_parameter(ty)
-            }
-            #[inline]
-            fn class() -> &'static ::quest_hook::libil2cpp::Il2CppClass {
-                <Self as ::quest_hook::libil2cpp::Type>::class()
-            }
-            #[inline]
-            fn from_actual(actual: Self) -> Self {
-                actual
-            }
-            #[inline]
-            fn into_actual(self) -> Self {
-                self
-            }
-        }
-
-        unsafe impl<$($g: ::quest_hook::libil2cpp::Type),*> ::quest_hook::libil2cpp::Returned for $ty {
-            type Type = Self;
-            #[inline]
-            fn matches(ty: &::quest_hook::libil2cpp::Il2CppType) -> bool {
-                <Self as ::quest_hook::libil2cpp::Type>::matches_returned(ty)
-            }
-            #[inline]
-            fn from_object(object: ::std::option::Option<&mut ::quest_hook::libil2cpp::Il2CppObject>) -> Self {
-                unsafe {
-                    ::quest_hook::libil2cpp::raw::unbox(::quest_hook::libil2cpp::WrapRaw::raw(
-                        object.unwrap(),
-                    ))
-                }
-            }
-        }
-
-        unsafe impl<$($g: ::quest_hook::libil2cpp::Type),*> ::quest_hook::libil2cpp::Return for $ty {
-            type Actual = Self;
-            #[inline]
-            fn matches(ty: &::quest_hook::libil2cpp::Il2CppType) -> bool {
-                <Self as ::quest_hook::libil2cpp::Type>::matches_return(ty)
-            }
-            #[inline]
-            fn into_actual(self) -> Self {
-                self
-            }
-            #[inline]
-            fn from_actual(actual: Self) -> Self {
-                actual
-            }
-        }
-    };
-}
-
-/// `ThisArgument` for a C# struct, so its methods can be called on it.
-macro_rules! cordl_this_arg {
-    ([$($g:ident),*] $ty:ty) => {
-        unsafe impl<$($g: ::quest_hook::libil2cpp::Type),*> ::quest_hook::libil2cpp::ThisArgument for $ty {
-            type Type = Self;
-            #[inline]
-            fn matches_method(method: &::quest_hook::libil2cpp::MethodInfo) -> bool {
-                <Self as ::quest_hook::libil2cpp::Type>::matches_this_argument(method)
-            }
-            #[inline]
-            fn invokable(&mut self) -> *mut ::std::ffi::c_void {
-                <&mut Self as ::quest_hook::libil2cpp::ThisArgument>::invokable(&mut &mut *self)
-            }
-        }
-    };
-}
-
-/// `AsRef`/`AsMut<Il2CppObject>`, through the parent field. quest_hook
-/// implements `RefType` for any type with these.
-macro_rules! cordl_object {
-    ([$($g:ident),*] $ty:ty) => {
-        impl<$($g: ::quest_hook::libil2cpp::Type),*> ::std::convert::AsRef<::quest_hook::libil2cpp::Il2CppObject> for $ty {
-            #[inline]
-            fn as_ref(&self) -> &::quest_hook::libil2cpp::Il2CppObject {
-                ::std::convert::AsRef::<::quest_hook::libil2cpp::Il2CppObject>::as_ref(&self.__cordl_parent)
-            }
-        }
-        impl<$($g: ::quest_hook::libil2cpp::Type),*> ::std::convert::AsMut<::quest_hook::libil2cpp::Il2CppObject> for $ty {
-            #[inline]
-            fn as_mut(&mut self) -> &mut ::quest_hook::libil2cpp::Il2CppObject {
-                ::std::convert::AsMut::<::quest_hook::libil2cpp::Il2CppObject>::as_mut(&mut self.__cordl_parent)
-            }
-        }
-    };
-}
-
-/// `Deref`/`DerefMut` to the parent class.
-macro_rules! cordl_deref {
-    ([$($g:ident),*] $ty:ty => $parent:ty) => {
-        impl<$($g: ::quest_hook::libil2cpp::Type),*> ::std::ops::Deref for $ty {
-            type Target = $parent;
-            #[inline]
-            fn deref(&self) -> &$parent {
-                &self.__cordl_parent
-            }
-        }
-        impl<$($g: ::quest_hook::libil2cpp::Type),*> ::std::ops::DerefMut for $ty {
-            #[inline]
-            fn deref_mut(&mut self) -> &mut $parent {
-                &mut self.__cordl_parent
-            }
-        }
-    };
-}
-
-/// `AsRef`/`AsMut` to an interface the type implements. The metadata says
-/// the type implements it, so reinterpreting the reference is sound.
-macro_rules! cordl_iface {
-    ([$($g:ident),*] $ty:ty => $iface:ty) => {
-        impl<$($g: ::quest_hook::libil2cpp::Type),*> ::std::convert::AsRef<$iface> for $ty {
-            #[inline]
-            fn as_ref(&self) -> &$iface {
-                unsafe { ::std::mem::transmute(self) }
-            }
-        }
-        impl<$($g: ::quest_hook::libil2cpp::Type),*> ::std::convert::AsMut<$iface> for $ty {
-            #[inline]
-            fn as_mut(&mut self) -> &mut $iface {
-                unsafe { ::std::mem::transmute(self) }
-            }
-        }
-    };
 }

@@ -16,7 +16,7 @@ use crate::generate::{
     writer::Writer,
 };
 
-use super::rust_type::RustType;
+use super::{rust_dsl::Dsl, rust_type::RustType};
 
 pub struct RustContext {
     // combined header
@@ -161,7 +161,7 @@ impl RustContext {
                 continue;
             }
 
-            t.write(&mut typedef_writer, config)?;
+            write!(typedef_writer, "{}", Dsl(t))?;
         }
 
         Ok(())
