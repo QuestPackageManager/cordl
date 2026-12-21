@@ -25,12 +25,14 @@ const STATIC_FILES: [(&str, &str); 5] = [
 const LIB: &str = include_str!("../../../cordl_internals_rs/lib_template.rs");
 const CARGO: &str = include_str!("../../../cordl_internals_rs/Cargo_template.toml");
 
+/// What the crate needs of `libil2cpp`: only the version, if possible.
 #[cfg(feature = "il2cpp_v39")]
-const IL2CPP_VERSION: &str = "il2cpp_v39";
+const IL2CPP_FEATURES: &str = r#""il2cpp_v39""#;
 #[cfg(feature = "il2cpp_v31")]
-const IL2CPP_VERSION: &str = "il2cpp_v31";
+const IL2CPP_FEATURES: &str = r#""il2cpp_v31""#;
+// It has no copy of the v29 types, so bindgen has to make them.
 #[cfg(feature = "il2cpp_v29")]
-const IL2CPP_VERSION: &str = "il2cpp_v29";
+const IL2CPP_FEATURES: &str = r#""il2cpp_v29", "bindgen""#;
 
 /// The types in each module, by its path (see `names::module_path`).
 pub type Modules = BTreeMap<PathBuf, Vec<RustType>>;
@@ -61,7 +63,7 @@ fn write_file(path: &Path, contents: &str) -> Result<()> {
 fn write_types(path: &Path, types: &[RustType]) -> Result<()> {
     fs::create_dir_all(path.parent().context("a file needs a directory")?)?;
     let mut file = BufWriter::new(fs::File::create(path)?);
-    // `__il` (quest_hook::libil2cpp) and the glue's helpers.
+    // `__il` (libil2cpp) and the glue's helpers.
     writeln!(file, "use crate::__cordl::prelude::*;")?;
     for ty in types {
         write!(file, "{ty}")?;
@@ -161,7 +163,7 @@ fn cargo_toml(modules: &Modules, gated: &AHashSet<&Path>) -> Result<String> {
             format!("\"{name}\" = [{}]", needs.iter().map(|f| format!("\"{f}\"")).join(", "))
         })
         .join("\n");
-    Ok(CARGO.replace("#il2cpp_version", IL2CPP_VERSION).replace("#cordl_features", &features))
+    Ok(CARGO.replace("#il2cpp_features", IL2CPP_FEATURES).replace("#cordl_features", &features))
 }
 
 #[cfg(test)]

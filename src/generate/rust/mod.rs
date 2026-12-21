@@ -44,6 +44,7 @@ pub fn run_rust(
         // Assemblies can repeat the name of a type, but Rust has one module
         // at that path. Use the first in metadata order.
         .unique_by(|(module, _)| module.clone())
+        // Build the Rust types for each module.
         .map(|(module, context)| {
             let mut types: Vec<_> = context
                 .typedef_types

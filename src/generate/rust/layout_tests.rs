@@ -147,7 +147,7 @@ fn layout_test(
 
     let path = |path: &str| path.replacen("crate", "bs_cordl", 1);
     let parent = parent(metadata, definition)
-        // `System.Object` is written as quest_hook's `Il2CppObject`.
+        // `System.Object` is written as libil2cpp's `Il2CppObject`.
         .filter(|parent| ty.name.is_reference && *parent != metadata.object_tdi)
         .and_then(|tdi| names.get(tdi.into()).ok())
         .filter(|parent| parent.generics.is_empty())

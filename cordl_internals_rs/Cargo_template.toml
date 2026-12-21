@@ -4,7 +4,9 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-quest_hook = { git = "https://github.com/QuestPackageManager/quest-hook-rs.git", default-features = false, features = ["util", "cache", "#il2cpp_version", "bindgen", "inline_hook", "retour"] }
+# The part of quest-hook-rs that the bindings use, without a hook backend. A mod
+# picks that, and other features, where it depends on `quest_hook`.
+libil2cpp = { git = "https://github.com/QuestPackageManager/quest-hook-rs.git", default-features = false, features = [#il2cpp_features] }
 
 [lib]
 

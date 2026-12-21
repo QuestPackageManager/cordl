@@ -25,7 +25,7 @@ use std::collections::HashMap;
 use std::fmt::Debug;
 use std::sync::{LazyLock, OnceLock, RwLock};
 
-use quest_hook::libil2cpp::{Generics, Il2CppClass, MethodInfo, Type};
+use libil2cpp::{Generics, Il2CppClass, MethodInfo, Type};
 
 #[macro_use]
 mod dsl;
@@ -45,16 +45,16 @@ pub use release::*;
 /// priority over a glob import, so a C# type with the same name still wins.
 pub mod prelude {
     pub use super::CordlArg;
-    pub use quest_hook::libil2cpp as __il;
+    pub use libil2cpp as __il;
 }
 
 /// The bounds a generic argument needs to be passed to or returned from
 /// IL2CPP: `Type + Argument + Returned`.
 pub trait CordlArg:
-    Type + quest_hook::libil2cpp::Argument + quest_hook::libil2cpp::Returned
+    Type + libil2cpp::Argument + libil2cpp::Returned
 {
 }
-impl<T: Type + quest_hook::libil2cpp::Argument + quest_hook::libil2cpp::Returned> CordlArg for T {}
+impl<T: Type + libil2cpp::Argument + libil2cpp::Returned> CordlArg for T {}
 
 /// `N` bytes of a struct that have no field, aligned like `A`.
 #[repr(C)]

@@ -26,7 +26,7 @@ impl RustTy {
         Self::Plain(name.into())
     }
 
-    /// A type of quest_hook, which generated files import as `__il`.
+    /// A type of libil2cpp, which generated files import as `__il`.
     pub fn runtime(name: &str, args: Vec<RustTy>) -> Self {
         Self::Named { path: format!("__il::{name}"), args }
     }

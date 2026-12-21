@@ -61,7 +61,7 @@ macro_rules! cordl_type {
     ) => {
         cordl_define! {
             interface [$($($g),+)?] $name, $ns, $cs, $feature,
-            [::quest_hook::libil2cpp::Il2CppObject] { $($body)* }
+            [::libil2cpp::Il2CppObject] { $($body)* }
         }
     };
     (
@@ -139,7 +139,7 @@ macro_rules! cordl_layout {
         $($vis:vis $field:ident : $ty:ty),* $(,)?
     }) => {
         cordl_derive! { $kind
-            pub struct $name<$($g: ::quest_hook::libil2cpp::Type),+> {
+            pub struct $name<$($g: ::libil2cpp::Type),+> {
                 $($vis $field: $ty,)*
                 __cordl_phantom: ::std::marker::PhantomData<($($g,)+)>,
             }
@@ -246,12 +246,12 @@ macro_rules! cordl_enum {
     }) => {
         cordl_derive! { enum
             #[repr(transparent)]
-            pub struct $name<$($g: ::quest_hook::libil2cpp::Type),+>(
+            pub struct $name<$($g: ::libil2cpp::Type),+>(
                 pub $repr,
                 pub ::std::marker::PhantomData<fn() -> ($($g,)+)>,
             );
         }
-        impl<$($g: ::quest_hook::libil2cpp::Type),+> $name<$($g),+> {
+        impl<$($g: ::libil2cpp::Type),+> $name<$($g),+> {
             $(pub const $variant: Self = Self($value, ::std::marker::PhantomData);)*
         }
     };
@@ -289,11 +289,11 @@ macro_rules! cordl_members {
             ($($param:ident : $param_ty:ty),* $(,)?) $(-> $ret:ty)? $(= $method_cs:literal)?;
         )* }
     ) => {
-        impl<$($g: ::quest_hook::libil2cpp::Type),*> $name<$($g),*> {
+        impl<$($g: ::libil2cpp::Type),*> $name<$($g),*> {
             $(pub const $const: $const_ty = $value;)*
             $(
                 $(#[$attr])*
-                $vis type $nested<$($($nested_g: ::quest_hook::libil2cpp::Type),+)?> = $nested_ty;
+                $vis type $nested<$($($nested_g: ::libil2cpp::Type),+)?> = $nested_ty;
             )*
             $(cordl_method! {
                 $kind $generics $method_kind [$($slot)?]
@@ -319,12 +319,12 @@ macro_rules! cordl_method {
     };
     ($kind:ident $g:tt ctor $slot:tt $name:ident $mg:tt $params:tt [] $cs:tt) => {
         cordl_method! {
-            $kind $g ctor $slot $name $mg $params [::quest_hook::libil2cpp::Gc<Self>] $cs
+            $kind $g ctor $slot $name $mg $params [::libil2cpp::Gc<Self>] $cs
         }
     };
     ($kind:ident $g:tt $method_kind:ident $slot:tt $name:ident $mg:tt $params:tt [] $cs:tt) => {
         cordl_method! {
-            $kind $g $method_kind $slot $name $mg $params [::quest_hook::libil2cpp::Void] $cs
+            $kind $g $method_kind $slot $name $mg $params [::libil2cpp::Void] $cs
         }
     };
 
@@ -333,7 +333,7 @@ macro_rules! cordl_method {
         ($($param:ident : $param_ty:ty),*) [$ret:ty] [$cs:expr]
     ) => {
         #[inline]
-        pub fn $name<$($mg),*>(&mut self, $($param: $param_ty),*) -> ::quest_hook::libil2cpp::Result<$ret>
+        pub fn $name<$($mg),*>(&mut self, $($param: $param_ty),*) -> ::libil2cpp::Result<$ret>
         where
             $($g: $crate::__cordl::CordlArg,)*
             $($mg: $crate::__cordl::CordlArg,)*
@@ -349,7 +349,7 @@ macro_rules! cordl_method {
         ($($param:ident : $param_ty:ty),*) [$ret:ty] [$cs:expr]
     ) => {
         #[inline]
-        pub fn $name<$($mg),*>($($param: $param_ty),*) -> ::quest_hook::libil2cpp::Result<$ret>
+        pub fn $name<$($mg),*>($($param: $param_ty),*) -> ::libil2cpp::Result<$ret>
         where
             $($g: $crate::__cordl::CordlArg,)*
             $($mg: $crate::__cordl::CordlArg,)*
@@ -365,7 +365,7 @@ macro_rules! cordl_method {
         ($($param:ident : $param_ty:ty),*) [$ret:ty] [$cs:expr]
     ) => {
         #[inline]
-        pub fn $name<$($mg),*>($($param: $param_ty),*) -> ::quest_hook::libil2cpp::Result<$ret>
+        pub fn $name<$($mg),*>($($param: $param_ty),*) -> ::libil2cpp::Result<$ret>
         where
             $($g: $crate::__cordl::CordlArg,)*
             $($mg: $crate::__cordl::CordlArg,)*
@@ -381,7 +381,7 @@ macro_rules! cordl_method {
         ($($param:ident : $param_ty:ty),*) [$ret:ty] [$cs:expr]
     ) => {
         #[inline]
-        pub fn $name<$($mg),*>(&mut self, $($param: $param_ty),*) -> ::quest_hook::libil2cpp::Result<$ret>
+        pub fn $name<$($mg),*>(&mut self, $($param: $param_ty),*) -> ::libil2cpp::Result<$ret>
         where
             $($g: $crate::__cordl::CordlArg,)*
             $($mg: $crate::__cordl::CordlArg,)*
@@ -396,7 +396,7 @@ macro_rules! cordl_method {
         ($($param:ident : $param_ty:ty),*) [$ret:ty] [$cs:expr]
     ) => {
         #[inline]
-        pub fn $name<$($mg),*>(&mut self, $($param: $param_ty),*) -> ::quest_hook::libil2cpp::Result<$ret>
+        pub fn $name<$($mg),*>(&mut self, $($param: $param_ty),*) -> ::libil2cpp::Result<$ret>
         where
             $($g: $crate::__cordl::CordlArg,)*
             $($mg: $crate::__cordl::CordlArg,)*
@@ -424,20 +424,20 @@ macro_rules! cordl_method_cache {
 /// object's class is not known here, so they check it at runtime.
 macro_rules! cordl_try_cast {
     (interface [$($g:ident),*] $name:ident) => {
-        impl<$($g: ::quest_hook::libil2cpp::Type),*> $name<$($g),*> {
+        impl<$($g: ::libil2cpp::Type),*> $name<$($g),*> {
             #[inline]
             pub fn try_cast(
-                object: &::quest_hook::libil2cpp::Il2CppObject,
+                object: &::libil2cpp::Il2CppObject,
             ) -> ::std::option::Option<&Self> {
-                <Self as ::quest_hook::libil2cpp::Type>::class()
+                <Self as ::libil2cpp::Type>::class()
                     .is_assignable_from(object.class())
                     .then(|| unsafe { &*::std::ptr::from_ref(object).cast::<Self>() })
             }
             #[inline]
             pub fn try_cast_mut(
-                object: &mut ::quest_hook::libil2cpp::Il2CppObject,
+                object: &mut ::libil2cpp::Il2CppObject,
             ) -> ::std::option::Option<&mut Self> {
-                <Self as ::quest_hook::libil2cpp::Type>::class()
+                <Self as ::libil2cpp::Type>::class()
                     .is_assignable_from(object.class())
                     .then(|| unsafe { &mut *::std::ptr::from_mut(object).cast::<Self>() })
             }
@@ -453,14 +453,14 @@ macro_rules! cordl_try_cast {
 macro_rules! cordl_class_fn {
     ([] $ns:literal, $name:literal) => {
         #[inline]
-        fn class() -> &'static ::quest_hook::libil2cpp::Il2CppClass {
+        fn class() -> &'static ::libil2cpp::Il2CppClass {
             static CLASS: $crate::__cordl::ClassCache = $crate::__cordl::ClassCache::new();
             $crate::__cordl::class(&CLASS, $ns, $name)
         }
     };
     ([$($g:ident),+] $ns:literal, $name:literal) => {
         #[inline]
-        fn class() -> &'static ::quest_hook::libil2cpp::Il2CppClass {
+        fn class() -> &'static ::libil2cpp::Il2CppClass {
             static CLASS: $crate::__cordl::GenericClassCache =
                 $crate::__cordl::GenericClassCache::new();
             $crate::__cordl::generic_class::<Self, ($($g),+)>(&CLASS, $ns, $name)
@@ -474,7 +474,7 @@ macro_rules! cordl_class_fn {
 /// The other glue macros take them the same way.
 macro_rules! cordl_ref_type {
     ([$($g:ident),*] $ty:ty, $ns:literal, $name:literal) => {
-        unsafe impl<$($g: ::quest_hook::libil2cpp::Type),*> ::quest_hook::libil2cpp::Type for $ty {
+        unsafe impl<$($g: ::libil2cpp::Type),*> ::libil2cpp::Type for $ty {
             type Held<'a> = ::std::option::Option<&'a mut Self>;
             type HeldRaw = *mut Self;
             const NAMESPACE: &'static str = $ns;
@@ -483,20 +483,20 @@ macro_rules! cordl_ref_type {
             cordl_class_fn!([$($g),*] $ns, $name);
 
             #[inline]
-            fn matches_reference_argument(ty: &::quest_hook::libil2cpp::Il2CppType) -> bool {
+            fn matches_reference_argument(ty: &::libil2cpp::Il2CppType) -> bool {
                 ty.class()
-                    .is_assignable_from(<Self as ::quest_hook::libil2cpp::Type>::class())
+                    .is_assignable_from(<Self as ::libil2cpp::Type>::class())
             }
             #[inline]
-            fn matches_value_argument(_: &::quest_hook::libil2cpp::Il2CppType) -> bool {
+            fn matches_value_argument(_: &::libil2cpp::Il2CppType) -> bool {
                 false
             }
             #[inline]
-            fn matches_reference_parameter(ty: &::quest_hook::libil2cpp::Il2CppType) -> bool {
-                <Self as ::quest_hook::libil2cpp::Type>::class().is_assignable_from(ty.class())
+            fn matches_reference_parameter(ty: &::libil2cpp::Il2CppType) -> bool {
+                <Self as ::libil2cpp::Type>::class().is_assignable_from(ty.class())
             }
             #[inline]
-            fn matches_value_parameter(_: &::quest_hook::libil2cpp::Il2CppType) -> bool {
+            fn matches_value_parameter(_: &::libil2cpp::Il2CppType) -> bool {
                 false
             }
         }
@@ -507,7 +507,7 @@ macro_rules! cordl_ref_type {
 /// type or enum.
 macro_rules! cordl_value_type {
     ([$($g:ident),*] $ty:ty, $ns:literal, $name:literal) => {
-        unsafe impl<$($g: ::quest_hook::libil2cpp::Type),*> ::quest_hook::libil2cpp::Type for $ty {
+        unsafe impl<$($g: ::libil2cpp::Type),*> ::libil2cpp::Type for $ty {
             type Held<'a> = Self;
             type HeldRaw = Self;
             const NAMESPACE: &'static str = $ns;
@@ -516,42 +516,42 @@ macro_rules! cordl_value_type {
             cordl_class_fn!([$($g),*] $ns, $name);
 
             #[inline]
-            fn matches_value_argument(ty: &::quest_hook::libil2cpp::Il2CppType) -> bool {
+            fn matches_value_argument(ty: &::libil2cpp::Il2CppType) -> bool {
                 !ty.is_ref()
                     && ty
                         .class()
-                        .is_assignable_from(<Self as ::quest_hook::libil2cpp::Type>::class())
+                        .is_assignable_from(<Self as ::libil2cpp::Type>::class())
             }
             #[inline]
-            fn matches_reference_argument(ty: &::quest_hook::libil2cpp::Il2CppType) -> bool {
+            fn matches_reference_argument(ty: &::libil2cpp::Il2CppType) -> bool {
                 ty.is_ref()
                     && ty
                         .class()
-                        .is_assignable_from(<Self as ::quest_hook::libil2cpp::Type>::class())
+                        .is_assignable_from(<Self as ::libil2cpp::Type>::class())
             }
             #[inline]
-            fn matches_value_parameter(ty: &::quest_hook::libil2cpp::Il2CppType) -> bool {
+            fn matches_value_parameter(ty: &::libil2cpp::Il2CppType) -> bool {
                 !ty.is_ref()
-                    && <Self as ::quest_hook::libil2cpp::Type>::class()
+                    && <Self as ::libil2cpp::Type>::class()
                         .is_assignable_from(ty.class())
             }
             #[inline]
-            fn matches_reference_parameter(ty: &::quest_hook::libil2cpp::Il2CppType) -> bool {
+            fn matches_reference_parameter(ty: &::libil2cpp::Il2CppType) -> bool {
                 ty.is_ref()
-                    && <Self as ::quest_hook::libil2cpp::Type>::class()
+                    && <Self as ::libil2cpp::Type>::class()
                         .is_assignable_from(ty.class())
             }
         }
 
-        unsafe impl<$($g: ::quest_hook::libil2cpp::Type),*> ::quest_hook::libil2cpp::Argument for $ty {
+        unsafe impl<$($g: ::libil2cpp::Type),*> ::libil2cpp::Argument for $ty {
             type Type = Self;
             #[inline]
-            fn matches(ty: &::quest_hook::libil2cpp::Il2CppType) -> bool {
-                <Self as ::quest_hook::libil2cpp::Type>::matches_value_argument(ty)
+            fn matches(ty: &::libil2cpp::Il2CppType) -> bool {
+                <Self as ::libil2cpp::Type>::matches_value_argument(ty)
             }
             #[inline]
-            fn class() -> &'static ::quest_hook::libil2cpp::Il2CppClass {
-                <Self as ::quest_hook::libil2cpp::Type>::class()
+            fn class() -> &'static ::libil2cpp::Il2CppClass {
+                <Self as ::libil2cpp::Type>::class()
             }
             #[inline]
             fn invokable(&mut self) -> *mut ::std::ffi::c_void {
@@ -559,15 +559,15 @@ macro_rules! cordl_value_type {
             }
         }
 
-        unsafe impl<$($g: ::quest_hook::libil2cpp::Type),*> ::quest_hook::libil2cpp::Parameter for $ty {
+        unsafe impl<$($g: ::libil2cpp::Type),*> ::libil2cpp::Parameter for $ty {
             type Actual = Self;
             #[inline]
-            fn matches(ty: &::quest_hook::libil2cpp::Il2CppType) -> bool {
-                <Self as ::quest_hook::libil2cpp::Type>::matches_value_parameter(ty)
+            fn matches(ty: &::libil2cpp::Il2CppType) -> bool {
+                <Self as ::libil2cpp::Type>::matches_value_parameter(ty)
             }
             #[inline]
-            fn class() -> &'static ::quest_hook::libil2cpp::Il2CppClass {
-                <Self as ::quest_hook::libil2cpp::Type>::class()
+            fn class() -> &'static ::libil2cpp::Il2CppClass {
+                <Self as ::libil2cpp::Type>::class()
             }
             #[inline]
             fn from_actual(actual: Self) -> Self {
@@ -579,27 +579,27 @@ macro_rules! cordl_value_type {
             }
         }
 
-        unsafe impl<$($g: ::quest_hook::libil2cpp::Type),*> ::quest_hook::libil2cpp::Returned for $ty {
+        unsafe impl<$($g: ::libil2cpp::Type),*> ::libil2cpp::Returned for $ty {
             type Type = Self;
             #[inline]
-            fn matches(ty: &::quest_hook::libil2cpp::Il2CppType) -> bool {
-                <Self as ::quest_hook::libil2cpp::Type>::matches_returned(ty)
+            fn matches(ty: &::libil2cpp::Il2CppType) -> bool {
+                <Self as ::libil2cpp::Type>::matches_returned(ty)
             }
             #[inline]
-            fn from_object(object: ::std::option::Option<&mut ::quest_hook::libil2cpp::Il2CppObject>) -> Self {
+            fn from_object(object: ::std::option::Option<&mut ::libil2cpp::Il2CppObject>) -> Self {
                 unsafe {
-                    ::quest_hook::libil2cpp::raw::unbox(::quest_hook::libil2cpp::WrapRaw::raw(
+                    ::libil2cpp::raw::unbox(::libil2cpp::WrapRaw::raw(
                         object.unwrap(),
                     ))
                 }
             }
         }
 
-        unsafe impl<$($g: ::quest_hook::libil2cpp::Type),*> ::quest_hook::libil2cpp::Return for $ty {
+        unsafe impl<$($g: ::libil2cpp::Type),*> ::libil2cpp::Return for $ty {
             type Actual = Self;
             #[inline]
-            fn matches(ty: &::quest_hook::libil2cpp::Il2CppType) -> bool {
-                <Self as ::quest_hook::libil2cpp::Type>::matches_return(ty)
+            fn matches(ty: &::libil2cpp::Il2CppType) -> bool {
+                <Self as ::libil2cpp::Type>::matches_return(ty)
             }
             #[inline]
             fn into_actual(self) -> Self {
@@ -616,29 +616,29 @@ macro_rules! cordl_value_type {
 /// `ThisArgument` for a C# struct, so its methods can be called on it.
 macro_rules! cordl_this_arg {
     ([$($g:ident),*] $ty:ty) => {
-        unsafe impl<$($g: ::quest_hook::libil2cpp::Type),*> ::quest_hook::libil2cpp::ThisArgument for $ty {
+        unsafe impl<$($g: ::libil2cpp::Type),*> ::libil2cpp::ThisArgument for $ty {
             type Type = Self;
             #[inline]
-            fn matches_method(method: &::quest_hook::libil2cpp::MethodInfo) -> bool {
-                <Self as ::quest_hook::libil2cpp::Type>::matches_this_argument(method)
+            fn matches_method(method: &::libil2cpp::MethodInfo) -> bool {
+                <Self as ::libil2cpp::Type>::matches_this_argument(method)
             }
             #[inline]
             fn invokable(&mut self) -> *mut ::std::ffi::c_void {
-                <&mut Self as ::quest_hook::libil2cpp::ThisArgument>::invokable(&mut &mut *self)
+                <&mut Self as ::libil2cpp::ThisArgument>::invokable(&mut &mut *self)
             }
         }
     };
 }
 
 /// `Deref`/`DerefMut` to the parent class, and `AsRef`/`AsMut<Il2CppObject>`
-/// through it. quest_hook implements `RefType` for any type with those.
+/// through it. libil2cpp implements `RefType` for any type with those.
 ///
 /// The parent starts where the object does. A field of the object can be in
 /// the parent's padding (see [`cordl_layout!`]), so do not write a whole
 /// parent through the `&mut`, such as with `std::mem::swap`.
 macro_rules! cordl_parent {
     ([$($g:ident),*] $ty:ty => $parent:ty) => {
-        impl<$($g: ::quest_hook::libil2cpp::Type),*> ::std::ops::Deref for $ty {
+        impl<$($g: ::libil2cpp::Type),*> ::std::ops::Deref for $ty {
             type Target = $parent;
             #[inline]
             fn deref(&self) -> &$parent {
@@ -646,23 +646,23 @@ macro_rules! cordl_parent {
                 unsafe { &*::std::ptr::from_ref(self).cast::<$parent>() }
             }
         }
-        impl<$($g: ::quest_hook::libil2cpp::Type),*> ::std::ops::DerefMut for $ty {
+        impl<$($g: ::libil2cpp::Type),*> ::std::ops::DerefMut for $ty {
             #[inline]
             fn deref_mut(&mut self) -> &mut $parent {
                 const { assert!(::std::mem::size_of::<Self>() >= ::std::mem::size_of::<$parent>()) };
                 unsafe { &mut *::std::ptr::from_mut(self).cast::<$parent>() }
             }
         }
-        impl<$($g: ::quest_hook::libil2cpp::Type),*> ::std::convert::AsRef<::quest_hook::libil2cpp::Il2CppObject> for $ty {
+        impl<$($g: ::libil2cpp::Type),*> ::std::convert::AsRef<::libil2cpp::Il2CppObject> for $ty {
             #[inline]
-            fn as_ref(&self) -> &::quest_hook::libil2cpp::Il2CppObject {
-                <$parent as ::std::convert::AsRef<::quest_hook::libil2cpp::Il2CppObject>>::as_ref(self)
+            fn as_ref(&self) -> &::libil2cpp::Il2CppObject {
+                <$parent as ::std::convert::AsRef<::libil2cpp::Il2CppObject>>::as_ref(self)
             }
         }
-        impl<$($g: ::quest_hook::libil2cpp::Type),*> ::std::convert::AsMut<::quest_hook::libil2cpp::Il2CppObject> for $ty {
+        impl<$($g: ::libil2cpp::Type),*> ::std::convert::AsMut<::libil2cpp::Il2CppObject> for $ty {
             #[inline]
-            fn as_mut(&mut self) -> &mut ::quest_hook::libil2cpp::Il2CppObject {
-                <$parent as ::std::convert::AsMut<::quest_hook::libil2cpp::Il2CppObject>>::as_mut(self)
+            fn as_mut(&mut self) -> &mut ::libil2cpp::Il2CppObject {
+                <$parent as ::std::convert::AsMut<::libil2cpp::Il2CppObject>>::as_mut(self)
             }
         }
     };
@@ -673,19 +673,19 @@ macro_rules! cordl_parent {
 /// has an interface reference to a struct once it is boxed.
 macro_rules! cordl_iface {
     (struct [$($g:ident),*] $name:ident => $iface:ty) => {
-        cordl_iface!([$($g),*] ::quest_hook::libil2cpp::BoxedValue<$name<$($g),*>> => $iface);
+        cordl_iface!([$($g),*] ::libil2cpp::BoxedValue<$name<$($g),*>> => $iface);
     };
     ($kind:ident [$($g:ident),*] $name:ident => $iface:ty) => {
         cordl_iface!([$($g),*] $name<$($g),*> => $iface);
     };
     ([$($g:ident),*] $ty:ty => $iface:ty) => {
-        impl<$($g: ::quest_hook::libil2cpp::Type),*> ::std::convert::AsRef<$iface> for $ty {
+        impl<$($g: ::libil2cpp::Type),*> ::std::convert::AsRef<$iface> for $ty {
             #[inline]
             fn as_ref(&self) -> &$iface {
                 unsafe { ::std::mem::transmute(self) }
             }
         }
-        impl<$($g: ::quest_hook::libil2cpp::Type),*> ::std::convert::AsMut<$iface> for $ty {
+        impl<$($g: ::libil2cpp::Type),*> ::std::convert::AsMut<$iface> for $ty {
             #[inline]
             fn as_mut(&mut self) -> &mut $iface {
                 unsafe { ::std::mem::transmute(self) }

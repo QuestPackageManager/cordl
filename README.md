@@ -49,4 +49,4 @@ cordl also writes `codegen-rs/layout-tests/`, a crate that compares sizes and fi
 
 The backend is in `src/generate/rust/`. It names every type (`names.rs`), builds each one as plain data (`build.rs`), prints it (`dsl.rs`) and writes the crate (`krate.rs`).
 
-Generated bindings require a version of quest-hook-rs that exports `libil2cpp::GenericCache` and `libil2cpp::RankedArray`. If your mod also depends on quest-hook-rs, use the same Git source and IL2CPP version as the generated crate.
+Generated bindings require a version of quest-hook-rs that exports `libil2cpp::GenericCache` and `libil2cpp::RankedArray`. If your mod also depends on quest-hook-rs, use the same Git source and IL2CPP version as the generated crate. The bindings depend only on its `libil2cpp` crate, with no feature but the IL2CPP version, so a mod chooses the hook backend and the other features of `quest_hook` itself.
