@@ -22,7 +22,9 @@ use crate::generate::{
 };
 
 use super::{
-    config::RustGenerationConfig, rust_context::RustContext, rust_name_resolver::RustNameResolver,
+    config::RustGenerationConfig,
+    rust_context::{RustContext, module_path_of_file},
+    rust_name_resolver::RustNameResolver,
     rust_type::RustType,
 };
 
@@ -283,21 +285,42 @@ impl RustContextCollection {
             })
             .collect();
 
-        // Each namespace module is compiled only with its feature, which
-        // the def feature of every type in it turns on. A namespace feature
-        // turns on its parent namespace's.
-        let mut namespace_features: HashMap<String, Vec<String>> = HashMap::new();
+        // Each namespace module and each type's file is compiled only with
+        // its `ns_` feature. A type's def feature turns on the one of its
+        // file, which turns on its namespace's, and so on up.
+        let namespace_features = self
+            .gated_modules(config)
+            .into_iter()
+            .map(|module| {
+                let parent = module
+                    .parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .map(namespace_feature);
+                (namespace_feature(&module), parent.into_iter().collect_vec())
+            })
+            .collect_vec();
+
+        let type_features: HashSet<&str> = dependency_graph
+            .iter()
+            .flat_map(|(t, _, _)| [&t.self_def_feature, &t.self_impl_feature])
+            .flatten()
+            .map(|f| f.name.as_str())
+            .collect();
+        if let Some((name, _)) = namespace_features
+            .iter()
+            .find(|(name, _)| type_features.contains(name.as_str()))
+        {
+            color_eyre::eyre::bail!("namespace feature {name} has the name of a type feature");
+        }
 
         // get def features
-        // def features depend on def requirements and their namespace
+        // def features depend on def requirements and their file's namespace
         let def_feature_block = dependency_graph
             // combine all features with same name that somehow exist
             .iter()
             .map(|(t, c, (def_features, _))| {
                 let feature_name = t.self_def_feature.as_ref().unwrap().name.clone();
-                let namespace = c.namespace_dir(config).and_then(|dir| {
-                    add_namespace_features(&mut namespace_features, dir)
-                });
+                let namespace = c.module_path(config).map(|p| namespace_feature(&p));
                 let dependencies = def_features
                     .iter()
                     .map(|f| f.name.clone())
@@ -365,21 +388,23 @@ impl RustContextCollection {
         Ok(())
     }
 
-    /// The def features of the types each file holds. A file is compiled
-    /// only if one of them is on.
-    fn file_features(&self) -> HashMap<PathBuf, Vec<String>> {
+    /// The module paths that get an `ns_` feature: the file of each type
+    /// that has features, and every namespace above it. A file with no such
+    /// type is never gated.
+    fn gated_modules(&self, config: &RustGenerationConfig) -> HashSet<PathBuf> {
         self.output_contexts()
-            .map(|c| {
-                let features = c
-                    .typedef_types
+            .filter(|c| {
+                c.typedef_types
                     .values()
-                    .filter(|t| !t.is_compiler_generated)
-                    .filter_map(|t| t.self_def_feature.as_ref())
-                    .map(|f| f.name.clone())
-                    .sorted()
-                    .dedup()
-                    .collect_vec();
-                (c.fundamental_path.clone(), features)
+                    .any(|t| !t.is_compiler_generated && t.self_def_feature.is_some())
+            })
+            .filter_map(|c| c.module_path(config))
+            .flat_map(|module| {
+                module
+                    .ancestors()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .map(Path::to_path_buf)
+                    .collect_vec()
             })
             .collect()
     }
@@ -397,8 +422,7 @@ impl RustContextCollection {
             root: &Path,
             dir: &Path,
             name: &str,
-            file_features: &HashMap<PathBuf, Vec<String>>,
-            namespace_features: &HashSet<String>,
+            gated: &HashSet<PathBuf>,
         ) -> Result<(), color_eyre::eyre::Error> {
             if !dir.exists() {
                 return Ok(());
@@ -438,24 +462,21 @@ impl RustContextCollection {
                 let file_stem = module.file_stem().unwrap().to_string_lossy();
 
                 if module.is_dir() {
-                    make_mod_dir(root, module, "mod.rs", file_features, namespace_features)?;
+                    make_mod_dir(root, module, "mod.rs", gated)?;
                     writeln!(buf_writer, "// namespace {};", file_stem)?;
                     // A namespace without a feature holds only types that
                     // are never compiled, but keep it to be safe.
-                    let feature = module
-                        .strip_prefix(root)
-                        .ok()
-                        .map(namespace_feature)
-                        .filter(|f| namespace_features.contains(f));
-                    if let Some(feature) = feature {
-                        writeln!(buf_writer, "#[cfg(feature = \"{feature}\")]")?;
+                    let cfg = module.strip_prefix(root).ok().and_then(|m| cfg_feature(gated, m));
+                    if let Some(cfg) = cfg {
+                        writeln!(buf_writer, "{cfg}")?;
                     }
                     writeln!(buf_writer, "pub mod {};", file_stem)?;
                 } else if module.extension() == Some(OsStr::new("rs")) {
                     // A file with no gated type is always compiled.
-                    let cfg = file_features
-                        .get(module)
-                        .and_then(|features| cfg_any_feature(features));
+                    let cfg = module
+                        .strip_prefix(root)
+                        .ok()
+                        .and_then(|file| cfg_feature(gated, &module_path_of_file(file)));
                     writeln!(buf_writer, "// class {}; export all", file_stem)?;
                     if let Some(cfg) = &cfg {
                         writeln!(buf_writer, "{cfg}")?;
@@ -505,21 +526,8 @@ impl RustContextCollection {
         buf_writer.flush()?;
         drop(buf_writer);
 
-        let file_features = self.file_features();
-        let namespace_features: HashSet<String> = self
-            .output_contexts()
-            .filter(|c| file_features.get(&c.fundamental_path).is_some_and(|f| !f.is_empty()))
-            .filter_map(|c| c.namespace_dir(config))
-            .flat_map(|dir| dir.ancestors().map(namespace_feature).collect_vec())
-            .collect();
-
-        make_mod_dir(
-            &config.source_path,
-            &config.source_path,
-            "lib.rs",
-            &file_features,
-            &namespace_features,
-        )?;
+        let gated = self.gated_modules(config);
+        make_mod_dir(&config.source_path, &config.source_path, "lib.rs", &gated)?;
 
         // Written after the walk above, which would otherwise list it.
         let glue_dir = config.source_path.join("__cordl");
@@ -536,10 +544,11 @@ impl RustContextCollection {
     }
 }
 
-/// The feature that compiles the namespace module at `dir`, a path
-/// relative to the source root, such as `UnityEngine/UI`.
-fn namespace_feature(dir: &Path) -> String {
-    let path = dir
+/// The feature that compiles the module at `module`, a path relative to
+/// the source root: a namespace such as `UnityEngine/UI`, or a type's file
+/// such as `HMUI/AnimatedSwitchView`.
+fn namespace_feature(module: &Path) -> String {
+    let path = module
         .components()
         .map(|c| c.as_os_str().to_string_lossy())
         .join("+");
@@ -550,37 +559,14 @@ fn namespace_feature(dir: &Path) -> String {
             false => '_',
         })
         .collect();
-    format!("cordl_ns_{path}")
+    format!("ns_{path}")
 }
 
-/// Adds the features of the namespace at `dir` and of its parents, and
-/// returns the feature of `dir`. The source root itself has none.
-fn add_namespace_features(features: &mut HashMap<String, Vec<String>>, dir: &Path) -> Option<String> {
-    if dir.as_os_str().is_empty() {
-        return None;
-    }
-    let feature = namespace_feature(dir);
-    if !features.contains_key(&feature) {
-        let parent = dir.parent().and_then(|p| add_namespace_features(features, p));
-        features.insert(feature.clone(), parent.into_iter().collect());
-    }
-    Some(feature)
-}
-
-/// `#[cfg(...)]` true when any of `features` is on, or `None` for no
-/// features.
-fn cfg_any_feature(features: &[String]) -> Option<String> {
-    match features {
-        [] => None,
-        [feature] => Some(format!("#[cfg(feature = \"{feature}\")]")),
-        features => Some(format!(
-            "#[cfg(any({}))]",
-            features
-                .iter()
-                .map(|f| format!("feature = \"{f}\""))
-                .join(", ")
-        )),
-    }
+/// `#[cfg(feature = "ns_...")]` for `module`, or `None` if it isn't gated.
+fn cfg_feature(gated: &HashSet<PathBuf>, module: &Path) -> Option<String> {
+    gated
+        .contains(module)
+        .then(|| format!("#[cfg(feature = \"{}\")]", namespace_feature(module)))
 }
 
 #[cfg(test)]
@@ -589,27 +575,19 @@ mod tests {
     use brocolib::global_metadata::TypeDefinitionIndex;
 
     #[test]
-    fn namespace_features_turn_on_their_parents() {
-        let mut features = HashMap::new();
-        let feature = add_namespace_features(&mut features, Path::new("UnityEngine/UI"));
-        assert_eq!(feature.as_deref(), Some("cordl_ns_UnityEngine+UI"));
-        assert_eq!(features["cordl_ns_UnityEngine+UI"], ["cordl_ns_UnityEngine"]);
-        assert!(features["cordl_ns_UnityEngine"].is_empty());
-        assert_eq!(add_namespace_features(&mut features, Path::new("")), None);
-        assert_eq!(namespace_feature(Path::new("A b/C<1>")), "cordl_ns_A_b+C_1_");
-    }
+    fn module_features() {
+        let file = Path::new("HMUI/AnimatedSwitchView_mod.rs");
+        let module = module_path_of_file(file);
+        assert_eq!(module, Path::new("HMUI/AnimatedSwitchView"));
+        assert_eq!(namespace_feature(&module), "ns_HMUI+AnimatedSwitchView");
+        assert_eq!(namespace_feature(Path::new("A b/C<1>")), "ns_A_b+C_1_");
 
-    #[test]
-    fn file_cfg_needs_any_type_feature() {
-        assert_eq!(cfg_any_feature(&[]), None);
+        let gated = HashSet::from([PathBuf::from("HMUI"), module.clone()]);
         assert_eq!(
-            cfg_any_feature(&["a".to_owned()]).as_deref(),
-            Some(r#"#[cfg(feature = "a")]"#)
+            cfg_feature(&gated, &module).as_deref(),
+            Some(r#"#[cfg(feature = "ns_HMUI+AnimatedSwitchView")]"#)
         );
-        assert_eq!(
-            cfg_any_feature(&["a".to_owned(), "b".to_owned()]).as_deref(),
-            Some(r#"#[cfg(any(feature = "a", feature = "b"))]"#)
-        );
+        assert_eq!(cfg_feature(&gated, Path::new("Other")), None);
     }
 
     #[test]
