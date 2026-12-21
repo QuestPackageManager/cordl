@@ -411,6 +411,10 @@ fn layout_instance_fields(
     }
 
     let instance_size = align_to(actual_size, minimum_alignment as usize);
+    // C++ ABI difference between MS and Clang, as in FieldLayout::LayoutFields
+    if metadata.is_msvc {
+        actual_size = instance_size;
+    }
 
     SizeAndAlignment {
         size: instance_size,

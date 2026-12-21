@@ -73,6 +73,9 @@ pub struct CordlMetadata<'a> {
     pub custom_attributes_by_image: HashMap<u32, HashMap<u32, u32>>,
 
     pub pointer_size: PointerSize,
+    /// Whether MSVC compiled the library, as for Windows. Its C++ ABI doesn't
+    /// place the fields of a class in the tail padding of the parent.
+    pub is_msvc: bool,
     pub packing_field_offset: u8,
     pub size_is_default_offset: u8,
     pub specified_packing_field_offset: u8,

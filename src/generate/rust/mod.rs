@@ -47,7 +47,7 @@ pub fn run_rust(
     let mut modules: krate::Modules = unique_contexts
         .map(|(module, context)| Ok((module, build_types(context, &names, metadata)?)))
         .collect::<Result<_>>()?;
-    layout::complete(&mut modules);
+    layout::complete(&mut modules, metadata.is_msvc);
 
     info!("Writing the crate");
     krate::write(root, &modules)?;

@@ -11,16 +11,21 @@ use super::{
 };
 
 /// Fills in what `build` could not know.
-pub fn complete(modules: &mut Modules) {
-    let types = Types(modules.values().flatten().map(|ty| (ty.name.path.as_str(), ty)).collect());
+pub fn complete(modules: &mut Modules, is_msvc: bool) {
+    let types = Types {
+        by_path: modules.values().flatten().map(|ty| (ty.name.path.as_str(), ty)).collect(),
+        is_msvc,
+    };
     let kinds: Vec<Kind> = modules.values().flatten().map(|ty| types.complete_kind(ty)).collect();
     for (ty, kind) in modules.values_mut().flatten().zip(kinds) {
         ty.kind = kind;
     }
 }
 
-/// Every type, by its path.
-struct Types<'a>(AHashMap<&'a str, &'a RustType>);
+struct Types<'a> {
+    by_path: AHashMap<&'a str, &'a RustType>,
+    is_msvc: bool,
+}
 
 impl Types<'_> {
     fn complete_kind(&self, ty: &RustType) -> Kind {
@@ -45,7 +50,8 @@ impl Types<'_> {
     /// `long`.
     fn inline_parent(&self, ty: &RustType) -> Option<ParentLayout> {
         let Kind::Class { parent, parent_end, .. } = &ty.kind else { return None };
-        if ty.fields.is_empty() {
+        // MSVC puts the fields after the whole parent, just like Rust.
+        if self.is_msvc || ty.fields.is_empty() {
             return None;
         }
         let (start, fields) = self.fields_of(parent, *parent_end)?;
@@ -66,7 +72,7 @@ impl Types<'_> {
         if args.is_empty() {
             return Some((end, vec![]));
         }
-        let class = self.0.get(path.as_str())?;
+        let class = self.by_path.get(path.as_str())?;
         let Kind::Class { parent, parent_end, .. } = &class.kind else { return None };
         let params = &class.name.generics;
         let (start, mut fields) = self.fields_of(&parent.with_args(params, args), *parent_end)?;
@@ -87,7 +93,7 @@ impl Types<'_> {
             Kind::Struct { .. } => ty.fields.iter().all(|field| match &field.ty {
                 RustTy::Plain(name) => !ty.name.generics.contains(name),
                 RustTy::Named { path, .. } => {
-                    self.0.get(path.as_str()).is_some_and(|ty| self.can_be_zero(ty))
+                    self.by_path.get(path.as_str()).is_some_and(|ty| self.can_be_zero(ty))
                 }
                 _ => true,
             }),
@@ -135,7 +141,7 @@ mod tests {
                 class("Closed", generic("A", "i32"), 0x15, &[("mine", "bool")]),
             ],
         )]);
-        complete(&mut modules);
+        complete(&mut modules, false);
         let types = &modules[Path::new("HMUI")];
         let inlined = |ty: &RustType| match &ty.kind {
             Kind::Class { layout: ParentLayout::Inlined(start, fields), .. } => {
@@ -179,7 +185,7 @@ mod tests {
                 mode("FromOne", "1i32"),
             ],
         )]);
-        complete(&mut modules);
+        complete(&mut modules, false);
         let has_default = modules[Path::new("HMUI")]
             .iter()
             .map(|ty| matches!(ty.kind, Kind::Struct { has_default: true, .. }));
