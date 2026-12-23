@@ -26,6 +26,9 @@ pub enum Kind {
         /// Where the fields of the parent end.
         parent_end: u32,
         layout: ParentLayout,
+        /// Whether C# forbids constructing it. It gets a trait listing the
+        /// methods an implementation must provide, like an interface's.
+        is_abstract: bool,
     },
     Interface,
     Struct {
@@ -97,5 +100,9 @@ pub enum MethodKind {
     Static,
     /// Looked up in the vtable of the object's runtime class.
     Virtual { slot: u16 },
+    /// A virtual a class declares without implementing it. The call is the
+    /// same as [`MethodKind::Virtual`]'s; the kind marks the method as one
+    /// an implementation must override, in the trait the type gets.
+    Abstract { slot: u16 },
     Constructor,
 }

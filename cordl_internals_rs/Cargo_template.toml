@@ -27,5 +27,8 @@ derive_Copy = []
 # Use the glue tuned for release builds in a debug build too. See
 # src/__cordl/mod.rs.
 release_glue = []
+# Give every interface and abstract class a trait of its overridable
+# methods, for implementing them in Rust (see src/__cordl/dsl.rs).
+traits = []
 
 #cordl_features

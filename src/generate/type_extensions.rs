@@ -49,6 +49,8 @@ pub const PARAM_ATTRIBUTE_OUT: u16 = 0x0002;
 pub const PARAM_ATTRIBUTE_OPTIONAL: u16 = 0x0010;
 
 pub const TYPE_ATTRIBUTE_INTERFACE: u32 = 0x00000020;
+pub const TYPE_ATTRIBUTE_ABSTRACT: u32 = 0x00000080;
+pub const TYPE_ATTRIBUTE_SEALED: u32 = 0x00000100;
 pub const TYPE_ATTRIBUTE_NESTED_PUBLIC: u32 = 0x00000002;
 pub const TYPE_ATTRIBUTE_EXPLICIT_LAYOUT: u32 = 0x00000010;
 pub const TYPE_ATTRIBUTE_SPECIAL_NAME: u32 = 0x00000400;
@@ -250,6 +252,8 @@ pub trait TypeDefinitionExtensions {
     fn is_special_name(&self) -> bool;
     fn is_compiler_generated(&self, metadata: &Metadata) -> bool;
     fn is_interface(&self) -> bool;
+    fn is_abstract(&self) -> bool;
+    fn is_sealed(&self) -> bool;
     fn is_explicit_layout(&self) -> bool;
     fn is_assignable_to(&self, other_td: &Il2CppTypeDefinition, metadata: &CordlMetadata) -> bool;
 
@@ -310,6 +314,12 @@ impl TypeDefinitionExtensions for Il2CppTypeDefinition {
 
     fn is_interface(&self) -> bool {
         self.flags & TYPE_ATTRIBUTE_INTERFACE != 0
+    }
+    fn is_abstract(&self) -> bool {
+        self.flags & TYPE_ATTRIBUTE_ABSTRACT != 0
+    }
+    fn is_sealed(&self) -> bool {
+        self.flags & TYPE_ATTRIBUTE_SEALED != 0
     }
     fn is_explicit_layout(&self) -> bool {
         self.flags & TYPE_ATTRIBUTE_EXPLICIT_LAYOUT != 0

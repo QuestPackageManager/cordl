@@ -114,7 +114,12 @@ mod tests {
     use std::path::Path;
 
     fn class(name: &str, parent: RustTy, parent_end: u32, fields: &[(&str, &str)]) -> RustType {
-        let kind = Kind::Class { parent, parent_end, layout: ParentLayout::Embedded };
+        let kind = Kind::Class {
+            parent,
+            parent_end,
+            layout: ParentLayout::Embedded,
+            is_abstract: false,
+        };
         with_fields(ty(name, &["T"], kind), fields)
     }
 

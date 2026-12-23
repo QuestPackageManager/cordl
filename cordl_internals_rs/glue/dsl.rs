@@ -23,6 +23,13 @@
 //!
 //! - The kinds are `class`, `interface` (no parent), `struct` (no parent) and
 //!   `enum Foo: i32 { A = 0i32, B = 1i32 }`.
+//! - `class Foo: Bar, contract = Foo_Methods { .. }` is one C# forbids
+//!   constructing. After the parent, `fields_at` and `parent_fields` and then
+//!   `contract`. An interface always has its own `contract = Foo_Methods`.
+//!   That is a trait of the type's overridable methods, under the crate's
+//!   `traits` feature: an abstract method (or any of an interface's) is
+//!   required of whoever implements it, and an ordinary virtual has a
+//!   default body. See [`cordl_contract!`].
 //! - `il2cpp` gives the namespace and name to look the class up by. `feature`
 //!   compiles the constants, nested types, methods and interfaces; the rest
 //!   needs only the `#[cfg]` on the call itself.
@@ -37,6 +44,8 @@
 //! - Sections come in the order above. Leave out the empty ones.
 //! - `inst` and `virtual` methods take `&mut self`. The number is the vtable
 //!   slot: each call looks up the override the object's class has there.
+//! - `abstract` methods take the slot too, and are called like `virtual`
+//!   ones. They are the required methods of the type's contract trait.
 //! - A method returns `Result` of the type given, or of `Void`. `ctor`
 //!   allocates the object and returns `Result<Gc<Self>>`.
 //! - `= "name"` is the C# name, when the Rust name is different.
@@ -53,22 +62,24 @@ macro_rules! cordl_type {
         #[il2cpp($ns:literal, $cs:literal, feature = $feature:literal)]
         class $name:ident $(<$($g:ident),+>)? : $parent:ty
         $(, fields_at = $fields_at:literal)?
-        $(, parent_fields = $start:literal { $($parent_fields:tt)* })? {
+        $(, parent_fields = $start:literal { $($parent_fields:tt)* })?
+        $(, contract = $contract:ident)? {
             $($body:tt)*
         }
     ) => {
         cordl_define! {
             class [$($($g),+)?] $name, $ns, $cs, $feature,
-            [$parent $(, $fields_at)? $(, $start { $($parent_fields)* })?] { $($body)* }
+            [$parent $(, $fields_at)? $(, $start { $($parent_fields)* })?]
+            [$($contract)?] { $($body)* }
         }
     };
     (
         #[il2cpp($ns:literal, $cs:literal, feature = $feature:literal)]
-        interface $name:ident $(<$($g:ident),+>)? { $($body:tt)* }
+        interface $name:ident $(<$($g:ident),+>)?, contract = $contract:ident { $($body:tt)* }
     ) => {
         cordl_define! {
             interface [$($($g),+)?] $name, $ns, $cs, $feature,
-            [::libil2cpp::Il2CppObject] { $($body)* }
+            [::libil2cpp::Il2CppObject] [$contract] { $($body)* }
         }
     };
     (
@@ -78,7 +89,7 @@ macro_rules! cordl_type {
     ) => {
         cordl_define! {
             struct [$($($g),+)?] $name, $ns, $cs, $feature,
-            [$(packed = $packed)? $(default = $default)?] { $($body)* }
+            [$(packed = $packed)? $(default = $default)?] [] { $($body)* }
         }
     };
     (
@@ -93,7 +104,8 @@ macro_rules! cordl_type {
 /// Everything but the header of a class, interface or struct.
 macro_rules! cordl_define {
     (
-        $kind:ident $generics:tt $name:ident, $ns:literal, $cs:literal, $feature:literal, $parent:tt {
+        $kind:ident $generics:tt $name:ident, $ns:literal, $cs:literal, $feature:literal,
+        $parent:tt $contract:tt {
             $(implements { $($iface:ty),* $(,)? })?
             $(fields { $($fields:tt)* })?
             $(consts { $($consts:tt)* })?
@@ -110,6 +122,13 @@ macro_rules! cordl_define {
             $kind $generics $generics $name
             { $($($consts)*)? }
             { $($($types)*)? }
+            { $($($methods)*)? }
+        }
+        // The overridable methods of an interface or an abstract class, as a
+        // trait implementations (such as merge-rs's types) can be bound to.
+        #[cfg(all(feature = $feature, feature = "traits"))]
+        cordl_contract! {
+            $contract $kind $generics
             { $($($methods)*)? }
         }
         $($(
@@ -352,6 +371,11 @@ macro_rules! cordl_members {
 /// it, not for every enabled type in the bindings crate. `Self` is the
 /// generated type, and the `_`s are inferred from the signature.
 macro_rules! cordl_method {
+    // An abstract method has no body of its own, but every object's vtable
+    // has an override, so it is called like a virtual one.
+    ($kind:ident $g:tt abstract $slot:tt $name:ident $mg:tt $params:tt $ret:tt $cs:tt) => {
+        cordl_method! { $kind $g virtual $slot $name $mg $params $ret $cs }
+    };
     // Fill in what the call left out, then match again.
     ($kind:ident $g:tt $method_kind:ident $slot:tt $name:ident $mg:tt $params:tt $ret:tt []) => {
         cordl_method! {
@@ -458,6 +482,112 @@ macro_rules! cordl_method_cache {
     };
     ($cache:ident [$($g:ident)+]) => {
         static $cache: $crate::__cordl::GM = $crate::__cordl::GM::new();
+    };
+}
+
+/// The overridable methods of an interface or abstract class, as a trait
+/// named `<Type>_Methods`. The bindings never implement it: it is the
+/// contract for implementing the C# type in Rust (such as with merge-rs),
+/// where a missing override of an abstract method fails to compile.
+///
+/// A class's own virtuals get default bodies, since overriding them is
+/// optional. A default body never runs: the runtime dispatches through the
+/// vtable, which points at the game's or the implementation's method.
+///
+/// The trait is not named like the type: traits and structs share one
+/// namespace, and every type of a namespace is re-exported from it.
+macro_rules! cordl_contract {
+    ([] $($rest:tt)*) => {};
+    ([$contract:ident] class $generics:tt $methods:tt) => {
+        cordl_contract_trait! { class $generics $contract $methods }
+    };
+    ([$contract:ident] interface $generics:tt $methods:tt) => {
+        cordl_contract_trait! { interface $generics $contract $methods }
+    };
+}
+
+macro_rules! cordl_contract_trait {
+    ($mode:ident [] $contract:ident $methods:tt) => {
+        pub trait $contract {
+            cordl_contract_items! { $mode $methods }
+        }
+    };
+    ($mode:ident [$($g:ident),+] $contract:ident $methods:tt) => {
+        pub trait $contract<$($g: ::libil2cpp::Type),+> {
+            cordl_contract_items! { $mode $methods }
+        }
+    };
+}
+
+macro_rules! cordl_contract_items {
+    ($mode:ident { $(
+        $method_kind:ident $(($slot:literal))? fn $method:ident $(<$($method_g:ident),+>)?
+        ($($param:ident : $param_ty:ty),* $(,)?) $(-> $ret:ty)? $(= $method_cs:literal)?;
+    )* }) => {
+        $(cordl_contract_method! {
+            $mode $method_kind $method [$($($method_g),+)?] ($($param: $param_ty),*) [$($ret)?]
+        })*
+    };
+}
+
+macro_rules! cordl_contract_method {
+    // A method without a vtable slot is not overridable.
+    ($mode:ident inst $($rest:tt)*) => {};
+    ($mode:ident static $($rest:tt)*) => {};
+    ($mode:ident ctor $($rest:tt)*) => {};
+    // An abstract method has no body, so every implementation needs one.
+    ($mode:ident abstract $name:ident $mg:tt $params:tt $ret:tt) => {
+        cordl_contract_sig! { require $name $mg $params $ret }
+    };
+    // The virtuals of an interface, which an interface always declares
+    // without a body, are required too.
+    (interface virtual $name:ident $mg:tt $params:tt $ret:tt) => {
+        cordl_contract_sig! { require $name $mg $params $ret }
+    };
+    // A class's own virtuals have bodies, so an override is optional.
+    (class virtual $name:ident $mg:tt $params:tt $ret:tt) => {
+        cordl_contract_sig! { default $name $mg $params $ret }
+    };
+}
+
+/// One trait method: the signature, and for `default` a body that cannot
+/// answer the call. `[$($g:ident),+]` lists the method's own generics.
+macro_rules! cordl_contract_sig {
+    (require $name:ident [] ($($param:ident : $param_ty:ty),*) []) => {
+        fn $name(&mut self $(, $param: $param_ty)*);
+    };
+    (require $name:ident [] ($($param:ident : $param_ty:ty),*) [$ret:ty]) => {
+        fn $name(&mut self $(, $param: $param_ty)*) -> $ret;
+    };
+    (require $name:ident [$($mg:ident),+] ($($param:ident : $param_ty:ty),*) []) => {
+        fn $name<$($mg),*>(&mut self $(, $param: $param_ty)*);
+    };
+    (require $name:ident [$($mg:ident),+] ($($param:ident : $param_ty:ty),*) [$ret:ty]) => {
+        fn $name<$($mg),*>(&mut self $(, $param: $param_ty)*) -> $ret;
+    };
+    (default $name:ident [] ($($param:ident : $param_ty:ty),*) []) => {
+        fn $name(&mut self $(, $param: $param_ty)*) {
+            let _ = ($($param,)*);
+            unimplemented!("cordl: `{}` is only a contract for overriding", ::core::stringify!($name));
+        }
+    };
+    (default $name:ident [] ($($param:ident : $param_ty:ty),*) [$ret:ty]) => {
+        fn $name(&mut self $(, $param: $param_ty)*) -> $ret {
+            let _ = ($($param,)*);
+            unimplemented!("cordl: `{}` is only a contract for overriding", ::core::stringify!($name));
+        }
+    };
+    (default $name:ident [$($mg:ident),+] ($($param:ident : $param_ty:ty),*) []) => {
+        fn $name<$($mg),*>(&mut self $(, $param: $param_ty)*) {
+            let _ = ($($param,)*);
+            unimplemented!("cordl: `{}` is only a contract for overriding", ::core::stringify!($name));
+        }
+    };
+    (default $name:ident [$($mg:ident),+] ($($param:ident : $param_ty:ty),*) [$ret:ty]) => {
+        fn $name<$($mg),*>(&mut self $(, $param: $param_ty)*) -> $ret {
+            let _ = ($($param,)*);
+            unimplemented!("cordl: `{}` is only a contract for overriding", ::core::stringify!($name));
+        }
     };
 }
 

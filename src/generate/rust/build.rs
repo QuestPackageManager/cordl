@@ -87,6 +87,7 @@ impl Builder<'_, '_> {
                 parent: RustTy::object(),
                 parent_end: self.resolver.metadata.object_size() as u32,
                 layout: ParentLayout::Embedded,
+                is_abstract: false,
             });
         };
         let padding = offsets::parent_tail_padding(self.resolver.metadata, parent.ty);
@@ -102,6 +103,7 @@ impl Builder<'_, '_> {
             parent: self.resolver.resolve(parent, Need::DefNeedsImpl)?.without_gc(),
             parent_end,
             layout: start.map_or(ParentLayout::Embedded, ParentLayout::FieldsAt),
+            is_abstract: self.cs.is_abstract,
         })
     }
 
@@ -348,7 +350,9 @@ impl Builder<'_, '_> {
 
     /// An object's class can override interface, virtual and abstract methods,
     /// so those are looked up in its vtable, like `should_resolve_slot` in the
-    /// C++ backend.
+    /// C++ backend. An interface's methods are abstract by definition, but it
+    /// gets a trait that requires all of them, so only a class's own abstracts
+    /// need the kind that says so.
     fn method_kind(&self, m: &CsMethod) -> Result<MethodKind> {
         if !m.instance {
             return Ok(MethodKind::Static);
@@ -361,6 +365,9 @@ impl Builder<'_, '_> {
         }
         let slot = m.method_data.slot;
         let slot = slot.with_context(|| format!("virtual method {} has no slot", m.name))?;
+        if !self.cs.is_interface && flags.contains(CSMethodFlags::ABSTRACT) {
+            return Ok(MethodKind::Abstract { slot });
+        }
         Ok(MethodKind::Virtual { slot })
     }
 }

@@ -90,6 +90,11 @@ pub struct CsType {
     pub generic_instantiations_args_types: Option<Vec<ResolvedType>>, // GenericArg idx -> Instantiation Arg
 
     pub is_interface: bool,
+    /// Whether C# forbids constructing this class, and a subclass could
+    /// still be the concrete one. Static classes are abstract and sealed,
+    /// so they are not this. Interfaces are abstract too, but that is
+    /// covered by `is_interface`.
+    pub is_abstract: bool,
     pub nested_types: HashSet<CsTypeTag>,
 
     pub attributes: Vec<cs_attributes::CsAttribute>,
@@ -235,6 +240,7 @@ impl CsType {
             parent: Default::default(),
 
             is_interface: t.is_interface(),
+            is_abstract: t.is_abstract() && !t.is_sealed(),
             generic_container: None,
 
             generic_instantiations_args_types: Default::default(),
@@ -785,11 +791,11 @@ impl CsType {
         if method.is_virtual_method() {
             flag = flag.union(CSMethodFlags::VIRTUAL);
         }
+        if method.is_abstract_method() {
+            flag = flag.union(CSMethodFlags::ABSTRACT);
+        }
         if method.is_static_method() {
             flag = flag.union(CSMethodFlags::STATIC);
-        }
-        if method.is_virtual_method() {
-            flag = flag.union(CSMethodFlags::VIRTUAL);
         }
         if method.is_special_name() {
             flag = flag.union(CSMethodFlags::SPECIAL_NAME);

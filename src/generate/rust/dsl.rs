@@ -36,10 +36,15 @@ impl Display for RustType {
 }
 
 fn write_header(f: &mut Formatter<'_>, ty: &RustType) -> fmt::Result {
-    let name = format!("{}{}", ty.name.ident(), generics(&ty.name.generics));
+    let ident = ty.name.ident();
+    let name = format!("{ident}{}", generics(&ty.name.generics));
+    let contract = |f: &mut Formatter<'_>| write!(f, ", contract = {ident}_Methods");
     match &ty.kind {
         Kind::Enum { repr } => write!(f, "    enum {name}: {repr}"),
-        Kind::Interface => write!(f, "    interface {name}"),
+        Kind::Interface => {
+            write!(f, "    interface {name}")?;
+            contract(f)
+        }
         Kind::Struct { packed, has_default } => {
             write!(f, "    struct {name}")?;
             if let Some(pack) = packed {
@@ -50,18 +55,22 @@ fn write_header(f: &mut Formatter<'_>, ty: &RustType) -> fmt::Result {
             }
             Ok(())
         }
-        Kind::Class { parent, layout, .. } => {
+        Kind::Class { parent, layout, is_abstract, .. } => {
             write!(f, "    class {name}: {parent}")?;
             match layout {
-                ParentLayout::Embedded => Ok(()),
-                ParentLayout::FieldsAt(offset) => write!(f, ", fields_at = {offset:#x}"),
+                ParentLayout::Embedded => {}
+                ParentLayout::FieldsAt(offset) => write!(f, ", fields_at = {offset:#x}")?,
                 ParentLayout::Inlined(start, fields) => {
                     writeln!(f, ", parent_fields = {start:#x} {{")?;
                     for field in fields {
                         writeln!(f, "        {}: {},", field.name, field.ty)?;
                     }
-                    write!(f, "    }}")
+                    write!(f, "    }}")?;
                 }
+            }
+            match *is_abstract {
+                true => contract(f),
+                false => Ok(()),
             }
         }
     }
@@ -120,6 +129,7 @@ fn method(m: &RustMethod) -> String {
         MethodKind::Instance => "inst".to_owned(),
         MethodKind::Static => "static".to_owned(),
         MethodKind::Virtual { slot } => format!("virtual({slot})"),
+        MethodKind::Abstract { slot } => format!("abstract({slot})"),
         MethodKind::Constructor => "ctor".to_owned(),
     };
     let params = m.params.iter().map(|p| format!("{}: {}", p.name, p.ty)).join(", ");
@@ -192,6 +202,7 @@ pub mod tests {
             parent,
             parent_end: 0xa1,
             layout: ParentLayout::FieldsAt(0xa1),
+            is_abstract: true,
         });
         ty.implements = vec![named("crate::System::IDisposable")];
         ty.fields = vec![
@@ -218,12 +229,13 @@ pub mod tests {
                 ..method(MethodKind::Static, "Create", "Create")
             },
             method(MethodKind::Virtual { slot: 4 }, "Dispose", "Dispose"),
+            method(MethodKind::Abstract { slot: 5 }, "Apply", "Apply"),
             method(MethodKind::Instance, "_ctor", ".ctor"),
         ];
         let expected = r#"#[cfg(feature = "cordl_class_HMUI+Foo_1")]
 cordl_type! {
     #[il2cpp("HMUI", "Foo`1", feature = "HMUI+Foo_1")]
-    class Foo_1<T>: crate::HMUI::Bar, fields_at = 0xa1 {
+    class Foo_1<T>: crate::HMUI::Bar, fields_at = 0xa1, contract = Foo_1_Methods {
         implements {
             crate::System::IDisposable,
         }
@@ -242,6 +254,7 @@ cordl_type! {
             ctor fn New(count: i32);
             static fn Create<U>() -> U;
             virtual(4) fn Dispose();
+            abstract(5) fn Apply();
             inst fn _ctor() = ".ctor";
         }
     }
@@ -252,10 +265,22 @@ cordl_type! {
 
     #[test]
     fn headers() {
-        let class = |layout| Kind::Class { parent: named("Bar"), parent_end: 0x10, layout };
+        let class = |layout| Kind::Class {
+            parent: named("Bar"),
+            parent_end: 0x10,
+            layout,
+            is_abstract: false,
+        };
+        let abstract_class = Kind::Class {
+            parent: named("Bar"),
+            parent_end: 0x10,
+            layout: ParentLayout::Embedded,
+            is_abstract: true,
+        };
         let value = RustField { is_pub: false, name: "a".into(), ty: RustTy::plain("T") };
         for (kind, header) in [
-            (Kind::Interface, "interface Foo {}"),
+            (Kind::Interface, "interface Foo, contract = Foo_Methods {}"),
+            (abstract_class, "class Foo: Bar, contract = Foo_Methods {}"),
             (Kind::Struct { packed: None, has_default: false }, "struct Foo {}"),
             (Kind::Struct { packed: Some(4), has_default: false }, "struct Foo, packed = 4 {}"),
             (Kind::Struct { packed: None, has_default: true }, "struct Foo, default = zeroed {}"),

@@ -56,6 +56,8 @@ Generation replaces `codegen-rs/src`, `Cargo.toml` and `rust-toolchain.toml`. Th
 
 Only the files of the enabled types are compiled. Each namespace module and each type's file has a `ns_` feature, such as `ns_UnityEngine+UI` or `ns_HMUI+AnimatedSwitchView`, which gates its `mod` line. A type's feature turns on the `ns_` feature of its file, which turns on its namespace's. Each type is one `cordl_type!` call, which lists its fields, methods and other facts and expands to the struct, its trait impls and its methods. The macro is documented in `src/__cordl/dsl.rs`. cordl copies `src/__cordl/` from `cordl_internals_rs/glue/`. Debug builds use helpers tuned for compile time and release builds use ones that inline the cached fast path. The `release_glue` feature makes debug builds use the release helpers.
 
+The optional `traits` feature gives every interface and abstract class a trait of its overridable methods, named `<Type>_Methods`: the abstract ones are required of whoever implements it, and an ordinary virtual has a default body. The bindings never implement these traits; they are the contract for implementing the C# type elsewhere, such as in [merge-rs](https://github.com/Fernthedev/Merge), where a missing override is a compile error.
+
 cordl also writes `codegen-rs/layout-tests/`, a crate that compares sizes and field offsets with the ones in the game binary. Run `cargo test` in it, which works on the host. It checks the types listed in `cordl_internals_rs/layout_types.txt`.
 
 The backend is in `src/generate/rust/`. It names every type (`names.rs`), builds each one as plain data (`build.rs`), prints it (`dsl.rs`) and writes the crate (`krate.rs`).
