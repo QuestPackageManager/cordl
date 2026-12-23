@@ -29,6 +29,9 @@ pub enum Kind {
         /// Whether C# forbids constructing it. It gets a trait listing the
         /// methods an implementation must provide, like an interface's.
         is_abstract: bool,
+        /// Whether it is `UnityEngine.Object` or inherits from it. libil2cpp
+        /// then checks that an object wasn't destroyed before using it.
+        is_unity_object: bool,
     },
     Interface,
     Struct {

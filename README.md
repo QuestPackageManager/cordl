@@ -58,6 +58,10 @@ Only the files of the enabled types are compiled. Each namespace module and each
 
 The optional `traits` feature gives every interface and abstract class a trait of its overridable methods, named `<Type>_Methods`: the abstract ones are required of whoever implements it, and an ordinary virtual has a default body. The bindings never implement these traits; they are the contract for implementing the C# type elsewhere, such as in [merge-rs](https://github.com/Fernthedev/Merge), where a missing override is a compile error.
 
+Classes that inherit from `UnityEngine.Object` implement `libil2cpp::UnityObject`. Using a destroyed one through a `Gc` throws a `NullReferenceException`; `GcTracked::is_awake` checks for that first.
+
+A C# `char` is a `libil2cpp::Il2CppChar`. A method that returns a `ref T` gives a copy of the `T`, because il2cpp follows the reference.
+
 cordl also writes `codegen-rs/layout-tests/`, a crate that compares sizes and field offsets with the ones in the game binary. Run `cargo test` in it, which works on the host. It checks the types listed in `cordl_internals_rs/layout_types.txt`.
 
 The backend is in `src/generate/rust/`. It names every type (`names.rs`), builds each one as plain data (`build.rs`), prints it (`dsl.rs`) and writes the crate (`krate.rs`).

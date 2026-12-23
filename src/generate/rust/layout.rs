@@ -92,6 +92,7 @@ impl Types<'_> {
         match &ty.kind {
             Kind::Struct { .. } => ty.fields.iter().all(|field| match &field.ty {
                 RustTy::Plain(name) => !ty.name.generics.contains(name),
+                ty if *ty == RustTy::char() => true,
                 RustTy::Named { path, .. } => {
                     self.by_path.get(path.as_str()).is_some_and(|ty| self.can_be_zero(ty))
                 }
@@ -119,6 +120,7 @@ mod tests {
             parent_end,
             layout: ParentLayout::Embedded,
             is_abstract: false,
+            is_unity_object: false,
         };
         with_fields(ty(name, &["T"], kind), fields)
     }

@@ -55,7 +55,7 @@ fn write_header(f: &mut Formatter<'_>, ty: &RustType) -> fmt::Result {
             }
             Ok(())
         }
-        Kind::Class { parent, layout, is_abstract, .. } => {
+        Kind::Class { parent, layout, is_abstract, is_unity_object, .. } => {
             write!(f, "    class {name}: {parent}")?;
             match layout {
                 ParentLayout::Embedded => {}
@@ -68,10 +68,13 @@ fn write_header(f: &mut Formatter<'_>, ty: &RustType) -> fmt::Result {
                     write!(f, "    }}")?;
                 }
             }
-            match *is_abstract {
-                true => contract(f),
-                false => Ok(()),
+            if *is_abstract {
+                contract(f)?;
             }
+            if *is_unity_object {
+                write!(f, ", marker = UnityObject")?;
+            }
+            Ok(())
         }
     }
 }
@@ -133,7 +136,15 @@ fn method(m: &RustMethod) -> String {
         MethodKind::Constructor => "ctor".to_owned(),
     };
     let params = m.params.iter().map(|p| format!("{}: {}", p.name, p.ty)).join(", ");
-    let ret = m.return_type.as_ref().map_or_else(String::new, |ty| format!(" -> {ty}"));
+    let ret = match &m.return_type {
+        None => String::new(),
+        // A call gives back what the `ref` points to, but an implementation
+        // returns the `ref` itself.
+        Some(ty) => match ty.ref_target() {
+            Some(target) => format!(" -> {target} as {ty}"),
+            None => format!(" -> {ty}"),
+        },
+    };
     // A constructor is always looked up as `.ctor`.
     let cs_name = match m.kind != MethodKind::Constructor && m.cs_name != m.name {
         true => format!(" = {:?}", m.cs_name),
@@ -203,6 +214,7 @@ pub mod tests {
             parent_end: 0xa1,
             layout: ParentLayout::FieldsAt(0xa1),
             is_abstract: true,
+            is_unity_object: true,
         });
         ty.implements = vec![named("crate::System::IDisposable")];
         ty.fields = vec![
@@ -230,12 +242,16 @@ pub mod tests {
             },
             method(MethodKind::Virtual { slot: 4 }, "Dispose", "Dispose"),
             method(MethodKind::Abstract { slot: 5 }, "Apply", "Apply"),
+            RustMethod {
+                return_type: Some(RustTy::runtime("ByRefMut", vec![RustTy::plain("T")])),
+                ..method(MethodKind::Instance, "get_Item", "get_Item")
+            },
             method(MethodKind::Instance, "_ctor", ".ctor"),
         ];
         let expected = r#"#[cfg(feature = "cordl_class_HMUI+Foo_1")]
 cordl_type! {
     #[il2cpp("HMUI", "Foo`1", feature = "HMUI+Foo_1")]
-    class Foo_1<T>: crate::HMUI::Bar, fields_at = 0xa1, contract = Foo_1_Methods {
+    class Foo_1<T>: crate::HMUI::Bar, fields_at = 0xa1, contract = Foo_1_Methods, marker = UnityObject {
         implements {
             crate::System::IDisposable,
         }
@@ -255,6 +271,7 @@ cordl_type! {
             static fn Create<U>() -> U;
             virtual(4) fn Dispose();
             abstract(5) fn Apply();
+            inst fn get_Item() -> T as __il::ByRefMut<T>;
             inst fn _ctor() = ".ctor";
         }
     }
@@ -270,12 +287,14 @@ cordl_type! {
             parent_end: 0x10,
             layout,
             is_abstract: false,
+            is_unity_object: false,
         };
         let abstract_class = Kind::Class {
             parent: named("Bar"),
             parent_end: 0x10,
             layout: ParentLayout::Embedded,
             is_abstract: true,
+            is_unity_object: false,
         };
         let value = RustField { is_pub: false, name: "a".into(), ty: RustTy::plain("T") };
         for (kind, header) in [

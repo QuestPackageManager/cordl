@@ -9,6 +9,8 @@ publish = false
 bs_cordl = { path = "..", features = [
 #features
 ] }
+# With the features `bs_cordl` picks.
+libil2cpp = { git = "https://github.com/QuestPackageManager/quest-hook-rs.git", default-features = false }
 
 # Not a member of any workspace above, so `cargo test` works from here.
 [workspace]

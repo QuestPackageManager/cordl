@@ -44,7 +44,7 @@ pub struct Resolver<'a, 'b> {
 
 impl Resolver<'_, '_> {
     pub fn resolve(&mut self, ty: &ResolvedType, need: Need) -> Result<RustTy> {
-        use Il2CppTypeEnum::{Object, String, Void};
+        use Il2CppTypeEnum::{Char, Object, String, Void};
 
         Ok(match &ty.data {
             ResolvedTypeData::Array(element) => {
@@ -75,6 +75,7 @@ impl Resolver<'_, '_> {
             ResolvedTypeData::GenericArg(index, _)
             | ResolvedTypeData::GenericMethodArg(_, index, _) => self.type_parameter(*index),
             ResolvedTypeData::Primitive(String) => RustTy::runtime("Il2CppString", vec![]).gc(),
+            ResolvedTypeData::Primitive(Char) => RustTy::char(),
             ResolvedTypeData::Primitive(Object) => RustTy::object().gc(),
             ResolvedTypeData::Primitive(Void) => RustTy::runtime("Void", vec![]),
             ResolvedTypeData::Primitive(ty) => RustTy::plain(primitive(*ty)?),
@@ -155,7 +156,6 @@ pub fn primitive(ty: Il2CppTypeEnum) -> Result<&'static str> {
         Il2CppTypeEnum::R4 => "f32",
         Il2CppTypeEnum::R8 => "f64",
         Il2CppTypeEnum::Boolean => "bool",
-        Il2CppTypeEnum::Char => "char",
         _ => bail!("{ty:?} is not a primitive type"),
     })
 }

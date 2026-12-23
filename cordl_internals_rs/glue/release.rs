@@ -114,7 +114,7 @@ where
 #[inline]
 pub fn construct<T, G, A, const N: usize>(cache: &'static impl MethodCache, args: A) -> Result<Gc<T>>
 where
-    T: for<'a> Type<Held<'a> = Option<&'a mut T>>,
+    T: RefType,
     G: Generics + 'static,
     A: Arguments<N>,
 {

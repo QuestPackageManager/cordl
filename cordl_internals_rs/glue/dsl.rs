@@ -30,6 +30,9 @@
 //!   `traits` feature: an abstract method (or any of an interface's) is
 //!   required of whoever implements it, and an ordinary virtual has a
 //!   default body. See [`cordl_contract!`].
+//! - `class Foo: Bar, marker = UnityObject { .. }` is `UnityEngine.Object` or a
+//!   class that inherits from it. It implements libil2cpp's trait of that name,
+//!   so that using a destroyed one through a `Gc` throws. It comes last.
 //! - `il2cpp` gives the namespace and name to look the class up by. `feature`
 //!   compiles the constants, nested types, methods and interfaces; the rest
 //!   needs only the `#[cfg]` on the call itself.
@@ -48,6 +51,9 @@
 //!   ones. They are the required methods of the type's contract trait.
 //! - A method returns `Result` of the type given, or of `Void`. `ctor`
 //!   allocates the object and returns `Result<Gc<Self>>`.
+//! - `-> T as __il::ByRefMut<T>` is a C# `ref T`. Calling the method gives a
+//!   copy of the value, because il2cpp follows the `ref`. The contract trait
+//!   returns the `ref` itself.
 //! - `= "name"` is the C# name, when the Rust name is different.
 //!
 //! All members have the same shape, so that plain repetitions match them. Do
@@ -63,10 +69,12 @@ macro_rules! cordl_type {
         class $name:ident $(<$($g:ident),+>)? : $parent:ty
         $(, fields_at = $fields_at:literal)?
         $(, parent_fields = $start:literal { $($parent_fields:tt)* })?
-        $(, contract = $contract:ident)? {
+        $(, contract = $contract:ident)?
+        $(, marker = $marker:ident)? {
             $($body:tt)*
         }
     ) => {
+        cordl_marker! { [$($marker)?] [$($($g),+)?] $name }
         cordl_define! {
             class [$($($g),+)?] $name, $ns, $cs, $feature,
             [$parent $(, $fields_at)? $(, $start { $($parent_fields)* })?]
@@ -98,6 +106,15 @@ macro_rules! cordl_type {
     ) => {
         cordl_enum! { [$($($g),+)?] $name: $repr { $($variants)* } }
         cordl_value_type!([$($($g),+)?] $name<$($($g),+)?>, $ns, $cs);
+    };
+}
+
+/// A trait of libil2cpp that says something about the class, if it has one.
+macro_rules! cordl_marker {
+    ([] $($rest:tt)*) => {};
+    ([$marker:ident] [$($g:ident),*] $name:ident) => {
+        // SAFETY: cordl reads what the class inherits from in the metadata.
+        unsafe impl<$($g: ::libil2cpp::Type),*> ::libil2cpp::$marker for $name<$($g),*> {}
     };
 }
 
@@ -346,7 +363,8 @@ macro_rules! cordl_members {
         )* }
         { $(
             $method_kind:ident $(($slot:literal))? fn $method:ident $(<$($method_g:ident),+>)?
-            ($($param:ident : $param_ty:ty),* $(,)?) $(-> $ret:ty)? $(= $method_cs:literal)?;
+            ($($param:ident : $param_ty:ty),* $(,)?)
+            $(-> $ret:ty $(as $ref_ret:ty)?)? $(= $method_cs:literal)?;
         )* }
     ) => {
         impl<$($g: ::libil2cpp::Type),*> $name<$($g),*> {
@@ -513,7 +531,7 @@ macro_rules! cordl_contract_trait {
         }
     };
     ($mode:ident [$($g:ident),+] $contract:ident $methods:tt) => {
-        pub trait $contract<$($g: ::libil2cpp::Type),+> {
+        pub trait $contract<$($g: $crate::__cordl::CordlArg),+> {
             cordl_contract_items! { $mode $methods }
         }
     };
@@ -522,15 +540,21 @@ macro_rules! cordl_contract_trait {
 macro_rules! cordl_contract_items {
     ($mode:ident { $(
         $method_kind:ident $(($slot:literal))? fn $method:ident $(<$($method_g:ident),+>)?
-        ($($param:ident : $param_ty:ty),* $(,)?) $(-> $ret:ty)? $(= $method_cs:literal)?;
+        ($($param:ident : $param_ty:ty),* $(,)?)
+        $(-> $ret:ty $(as $ref_ret:ty)?)? $(= $method_cs:literal)?;
     )* }) => {
         $(cordl_contract_method! {
-            $mode $method_kind $method [$($($method_g),+)?] ($($param: $param_ty),*) [$($ret)?]
+            $mode $method_kind $method [$($($method_g),+)?] ($($param: $param_ty),*)
+            [$($ret $(as $ref_ret)?)?]
         })*
     };
 }
 
 macro_rules! cordl_contract_method {
+    // Whoever implements a `ref` method returns the reference.
+    ($mode:ident $method_kind:ident $name:ident $mg:tt $params:tt [$ret:ty as $ref_ret:ty]) => {
+        cordl_contract_method! { $mode $method_kind $name $mg $params [$ref_ret] }
+    };
     // A method without a vtable slot is not overridable.
     ($mode:ident inst $($rest:tt)*) => {};
     ($mode:ident static $($rest:tt)*) => {};
@@ -560,10 +584,10 @@ macro_rules! cordl_contract_sig {
         fn $name(&mut self $(, $param: $param_ty)*) -> $ret;
     };
     (require $name:ident [$($mg:ident),+] ($($param:ident : $param_ty:ty),*) []) => {
-        fn $name<$($mg),*>(&mut self $(, $param: $param_ty)*);
+        fn $name<$($mg: $crate::__cordl::CordlArg),*>(&mut self $(, $param: $param_ty)*);
     };
     (require $name:ident [$($mg:ident),+] ($($param:ident : $param_ty:ty),*) [$ret:ty]) => {
-        fn $name<$($mg),*>(&mut self $(, $param: $param_ty)*) -> $ret;
+        fn $name<$($mg: $crate::__cordl::CordlArg),*>(&mut self $(, $param: $param_ty)*) -> $ret;
     };
     (default $name:ident [] ($($param:ident : $param_ty:ty),*) []) => {
         fn $name(&mut self $(, $param: $param_ty)*) {
@@ -578,13 +602,13 @@ macro_rules! cordl_contract_sig {
         }
     };
     (default $name:ident [$($mg:ident),+] ($($param:ident : $param_ty:ty),*) []) => {
-        fn $name<$($mg),*>(&mut self $(, $param: $param_ty)*) {
+        fn $name<$($mg: $crate::__cordl::CordlArg),*>(&mut self $(, $param: $param_ty)*) {
             let _ = ($($param,)*);
             unimplemented!("cordl: `{}` is only a contract for overriding", ::core::stringify!($name));
         }
     };
     (default $name:ident [$($mg:ident),+] ($($param:ident : $param_ty:ty),*) [$ret:ty]) => {
-        fn $name<$($mg),*>(&mut self $(, $param: $param_ty)*) -> $ret {
+        fn $name<$($mg: $crate::__cordl::CordlArg),*>(&mut self $(, $param: $param_ty)*) -> $ret {
             let _ = ($($param,)*);
             unimplemented!("cordl: `{}` is only a contract for overriding", ::core::stringify!($name));
         }
@@ -648,6 +672,7 @@ macro_rules! cordl_ref_type {
         unsafe impl<$($g: ::libil2cpp::Type),*> ::libil2cpp::Type for $ty {
             type Held<'a> = ::std::option::Option<&'a mut Self>;
             type HeldRaw = *mut Self;
+            const HAS_HEADER: bool = true;
             const NAMESPACE: &'static str = $ns;
             const CLASS_NAME: &'static str = $name;
 

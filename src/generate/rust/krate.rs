@@ -44,9 +44,8 @@ const CARGO: &str = include_str!("../../../cordl_internals_rs/Cargo_template.tom
 const IL2CPP_FEATURES: &str = r#""il2cpp_v39""#;
 #[cfg(feature = "il2cpp_v31")]
 const IL2CPP_FEATURES: &str = r#""il2cpp_v31""#;
-// It has no copy of the v29 types, so bindgen has to make them.
 #[cfg(feature = "il2cpp_v29")]
-const IL2CPP_FEATURES: &str = r#""il2cpp_v29", "bindgen""#;
+const IL2CPP_FEATURES: &str = r#""il2cpp_v29""#;
 
 /// The types in each module, by its path (see `names::module_path`).
 pub type Modules = BTreeMap<PathBuf, Vec<RustType>>;

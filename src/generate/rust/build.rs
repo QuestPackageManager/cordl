@@ -88,6 +88,7 @@ impl Builder<'_, '_> {
                 parent_end: self.resolver.metadata.object_size() as u32,
                 layout: ParentLayout::Embedded,
                 is_abstract: false,
+                is_unity_object: false,
             });
         };
         let padding = offsets::parent_tail_padding(self.resolver.metadata, parent.ty);
@@ -104,7 +105,16 @@ impl Builder<'_, '_> {
             parent_end,
             layout: start.map_or(ParentLayout::Embedded, ParentLayout::FieldsAt),
             is_abstract: self.cs.is_abstract,
+            is_unity_object: self.is_unity_object(),
         })
+    }
+
+    /// Whether the class is `UnityEngine.Object` or inherits from it.
+    fn is_unity_object(&self) -> bool {
+        let metadata = self.resolver.metadata;
+        let definitions = &metadata.metadata.global_metadata.type_definitions;
+        definitions[self.cs.self_tag.get_tdi()]
+            .is_assignable_to(&definitions[metadata.unity_object_tdi], metadata)
     }
 
     fn implements(&mut self) -> Result<Vec<RustTy>> {
@@ -123,10 +133,6 @@ impl Builder<'_, '_> {
     }
 
     fn field_ty(&mut self, field: &CsField) -> Result<RustTy> {
-        if field.field_ty.data == ResolvedTypeData::Primitive(Il2CppTypeEnum::Char) {
-            // A C# `char` is a UTF-16 code unit. Rust's has 4 bytes.
-            return Ok(RustTy::plain("u16"));
-        }
         Ok(match self.resolver.resolve(&field.field_ty, Need::DefNeedsDef)? {
             // This one has no alignment, which moves the fields after it.
             RustTy::OpaqueValue { .. } => {
@@ -399,7 +405,7 @@ fn literal(value: &CsValue) -> Result<String> {
 
     Ok(match value {
         CsValue::String(s) => format!("{:?}", s.replace("\\\\", "\\")),
-        CsValue::Char(c) => format!("'{c}'"),
+        CsValue::Char(c) => format!("__il::Il2CppChar('{c}' as u16)"),
         CsValue::Bool(b) => b.to_string(),
         CsValue::U8(n) => format!("{n}u8"),
         CsValue::U16(n) => format!("{n}u16"),

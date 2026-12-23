@@ -6,6 +6,7 @@ use std::mem::{MaybeUninit, offset_of};
 use std::ptr::from_ref;
 
 use bs_cordl::UnityEngine::UI::{Graphic, Image, MaskableGraphic};
+use libil2cpp::{Gc, GcTracked, Type, UnityObject};
 
 fn zeroed_image() -> Image {
     // Null references, zero numbers and `false` are valid for every field.
@@ -57,4 +58,16 @@ fn writes_do_not_overlap() {
     assert_eq!(image.m_FillAmount, 0.5);
     assert!(image.m_RaycastTarget);
     assert!(!image.m_SkipLayoutUpdate);
+}
+
+#[test]
+fn unity_objects_are_marked() {
+    fn null_is_not_awake<T: UnityObject>() {
+        // Without this, calls on a boxed struct would pass its header as the value.
+        assert!(<T as Type>::HAS_HEADER);
+        assert!(!Gc::<T>::null().is_awake());
+    }
+    null_is_not_awake::<bs_cordl::UnityEngine::Object>();
+    null_is_not_awake::<Graphic>();
+    null_is_not_awake::<Image>();
 }

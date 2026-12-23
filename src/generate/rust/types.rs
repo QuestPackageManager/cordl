@@ -35,6 +35,11 @@ impl RustTy {
         Self::runtime("Il2CppObject", vec![])
     }
 
+    /// A C# `char` is a UTF-16 code unit. Rust's has 4 bytes.
+    pub fn char() -> Self {
+        Self::runtime("Il2CppChar", vec![])
+    }
+
     pub fn gc(self) -> Self {
         Self::Gc(Box::new(self))
     }
@@ -44,6 +49,16 @@ impl RustTy {
         match self {
             Self::Gc(class) => *class,
             other => other,
+        }
+    }
+
+    /// The `T` of a `ref T`.
+    pub fn ref_target(&self) -> Option<&Self> {
+        match self {
+            Self::Named { path, args } if path == "__il::ByRef" || path == "__il::ByRefMut" => {
+                args.first()
+            }
+            _ => None,
         }
     }
 
