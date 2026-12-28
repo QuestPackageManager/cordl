@@ -445,29 +445,12 @@ impl CppType {
         metadata: &CordlMetadata,
         config: &CppGenerationConfig,
     ) {
-        // Nested type unnesting fix
-        let Some(declaring_tag) = cs_type.declaring_ty.as_ref() else {
+        // Nested types are written next to the type that declares them, so their name has the names
+        // of all their declaring types, from the outermost one
+        let Some(declaring_types) = cs_type.cs_name_components.declaring_types.as_ref() else {
             return;
         };
-
-        let mut declaring_td = declaring_tag
-            .get_tdi()
-            .get_type_definition(metadata.metadata);
-        let mut declaring_name = declaring_td.get_name_components(metadata.metadata).name;
-
-        while declaring_td.declaring_type_index.idx_is_valid() {
-            let declaring_ty =
-                &metadata.metadata_registration.types[declaring_td.declaring_type_index.idx()];
-
-            let declaring_tag = CsTypeTag::from_type_data(declaring_ty.data, metadata.metadata);
-
-            declaring_td = declaring_tag
-                .get_tdi()
-                .get_type_definition(metadata.metadata);
-
-            let name = declaring_td.get_name_components(metadata.metadata).name;
-            declaring_name = format!("{declaring_name}_{name}",);
-        }
+        let declaring_name = declaring_types.join("_");
 
         let context_td = context_tag.get_tdi().get_type_definition(metadata.metadata);
         let declaring_namespace = context_td.namespace(metadata.metadata);
