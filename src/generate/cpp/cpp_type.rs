@@ -1030,8 +1030,16 @@ impl CppType {
             vec![]
         };
 
-        let params_types_format: String = CppParam::params_types(&method_decl.parameters)
-            .map(|t| format!("::i2c::type_of<{t}>()"))
+        let params_types_format: String = method
+            .parameters
+            .iter()
+            .zip(&method_decl.parameters)
+            .map(|(cs_param, param)| {
+                let ty = name_resolver
+                    .resolve_lookup_name(self, &cs_param.il2cpp_ty)
+                    .map_or_else(|| param.ty.clone(), |ty| ty.combine_all());
+                format!("::i2c::type_of<{ty}>()")
+            })
             .join(", ");
 
         let method_info_lines = match &template {

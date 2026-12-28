@@ -214,6 +214,77 @@ impl<'b> CppNameResolver<'_, 'b> {
         }
     }
 
+    /// Resolves the name to find a method with, for a parameter whose C++ type doesn't name its
+    /// C# type: a `T[,]` or a blacklisted class is a plain object in C++.
+    ///
+    /// Returns `None` if the name from [`Self::resolve_name`] already finds the right method.
+    pub fn resolve_lookup_name(
+        &self,
+        declaring_cpp_type: &mut CppType,
+        ty: &ResolvedType,
+    ) -> Option<CppNameComponents> {
+        let metadata = self.cordl_metadata.metadata;
+        let usage = TypeUsage::GenericArg;
+
+        match &ty.data {
+            ResolvedTypeData::RankedArray { element, rank } => {
+                let element = self
+                    .resolve_lookup_name(declaring_cpp_type, element)
+                    .unwrap_or_else(|| self.resolve_name(declaring_cpp_type, element, usage, false));
+
+                Some(CppNameComponents {
+                    name: "RankedArray".into(),
+                    namespace: Some("cordl_internals".into()),
+                    generics: Some(vec![element.combine_all(), rank.to_string()]),
+                    is_pointer: false,
+                    ..Default::default()
+                })
+            }
+            ResolvedTypeData::Blacklisted(tag) => {
+                let td = &metadata.global_metadata.type_definitions[tag.get_tdi()];
+                if td.is_value_type() {
+                    return None; // ValueW has the name of the C# type
+                }
+                let (namespace, name) = Self::il2cpp_name(td, metadata);
+                Some(format!("::i2c::const_type<\"{namespace}\", \"{name}\">").into())
+            }
+            ResolvedTypeData::Ptr(inner) => self
+                .resolve_lookup_name(declaring_cpp_type, inner)
+                .map(|inner| inner.as_pointer()),
+            // ArrayW<T> and by_ref<T>
+            ResolvedTypeData::Array(inner)
+            | ResolvedTypeData::ByRef(inner)
+            | ResolvedTypeData::ByRefConst(inner) => {
+                let inner = self.resolve_lookup_name(declaring_cpp_type, inner)?;
+                Some(CppNameComponents {
+                    generics: Some(vec![inner.combine_all()]),
+                    ..self.resolve_name(declaring_cpp_type, ty, usage, false)
+                })
+            }
+            ResolvedTypeData::GenericInst(_, args) => {
+                let lookup_args = args
+                    .iter()
+                    .map(|(arg, _)| self.resolve_lookup_name(declaring_cpp_type, arg))
+                    .collect_vec();
+                if lookup_args.iter().all(Option::is_none) {
+                    return None;
+                }
+
+                let mut name = self.resolve_name(declaring_cpp_type, ty, usage, false);
+                for (arg, lookup_arg) in name.generics.iter_mut().flatten().zip(lookup_args) {
+                    if let Some(lookup_arg) = lookup_arg {
+                        *arg = lookup_arg.combine_all();
+                    }
+                }
+                Some(name)
+            }
+            ResolvedTypeData::GenericArg(..)
+            | ResolvedTypeData::GenericMethodArg(..)
+            | ResolvedTypeData::Primitive(_)
+            | ResolvedTypeData::Type(_) => None,
+        }
+    }
+
     /// Resolves a type, adding includes/forward declares as necessary
     /// # Arguments
     /// * `resolved_tag` - The type tag to resolve
@@ -314,20 +385,21 @@ impl<'b> CppNameResolver<'_, 'b> {
                 None,
                 CppInclude::new_exact("beatsaber-hook/valuew.hpp"),
             );
-            let name_components = td.get_name_components(metadata);
-            let namespace = name_components.namespace.clone().unwrap_or_default();
-            let combined_name = match &name_components.declaring_types {
-                None => name_components.name.clone(),
-                Some(declaring_types) => format!(
-                    "{}/{}",
-                    declaring_types.join("/"),
-                    name_components.name.clone()
-                ),
-            };
+            let (namespace, combined_name) = Self::il2cpp_name(td, metadata);
             return format!("{VALUE_WRAPPER_TYPE}<{size}, \"{namespace}\", \"{combined_name}\">").into();
         }
 
         il2cpp_object_name_component()
+    }
+
+    /// The namespace and name to find a class with, such as `("System", "Decimal/DecCalc")`
+    fn il2cpp_name(td: &Il2CppTypeDefinition, metadata: &Metadata) -> (String, String) {
+        let components = td.get_name_components(metadata);
+        let name = match &components.declaring_types {
+            None => components.name,
+            Some(declaring_types) => format!("{}/{}", declaring_types.join("/"), components.name),
+        };
+        (components.namespace.unwrap_or_default(), name)
     }
 }
 
