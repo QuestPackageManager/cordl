@@ -1084,9 +1084,12 @@ impl CppType {
                 .join(", ")
         )];
 
-        // instance methods should resolve slots if this is an interface, or if this is a virtual/abstract method, and not a final method
-        // static methods can't be virtual or interface anyway so checking for that here is irrelevant
-        let should_resolve_slot = self.is_interface || ((is_virtual || is_abstract) && !is_final);
+        // Overridable instance methods are looked up in the vtable of the object they're called on.
+        // A struct has no object header to read the class from, and nothing can derive from it,
+        // so its own methods are always the right ones.
+        let is_overridable =
+            self.is_interface || ((is_virtual || is_abstract) && !is_final);
+        let should_resolve_slot = is_overridable && !self.is_value_type && !self.is_enum_type;
 
         let method_body = match should_resolve_slot {
             true => resolve_instance_slot_lines
