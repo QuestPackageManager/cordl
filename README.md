@@ -45,6 +45,8 @@ To add a Unity version, add it to `UNITY_VERSIONS` in `tests/common/mod.rs`.
 
 Define `CORDL_CHECKS` when compiling to enable the static asserts that check type sizes and field offsets. They are off by default.
 
+Calling an instance method on a null pointer throws a `NullException`, unless `NO_RUNTIME_INSTANCE_METHOD_NULL_CHECKS` is defined. Compile with `-fno-delete-null-pointer-checks` to rely on that: C++ assumes that `this` is never null, so clang removes these checks from optimized builds otherwise.
+
 ### Rust bindings
 
 For a v39 game, generate and check the crate from the repository root with matching metadata and library files.

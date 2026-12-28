@@ -144,6 +144,21 @@ template <typename TOut = void, typename T, typename... TArgs> CORDL_HIDDEN TOut
   return ::i2c::run_method<TOut>(std::forward<T>(instance), method, std::forward<TArgs>(params)...);
 }
 
+/// @brief finds the method to call for a vtable slot of a class or interface, on the class of the instance.
+/// Throws a NullException if the instance is null, as its class can't be read.
+CORDL_HIDDEN inline MethodInfo const* find_virtual_method(void const* instance, Il2CppClass* declaring, int slot) {
+#ifndef NO_RUNTIME_INSTANCE_METHOD_NULL_CHECKS
+  if (!instance) {
+    throw NullException(fmt::format("Instance was null for virtual method call of {}, slot {}", declaring ? declaring->name : "unknown class", slot));
+  }
+#endif
+  auto* method = ::i2c::find_method(static_cast<Il2CppObject const*>(instance)->klass, { declaring, slot });
+  if (!method) {
+    throw ::i2c::trace_exception(fmt::format("Could not find the method for slot {} of {}", slot, declaring ? declaring->name : "unknown class"));
+  }
+  return method;
+}
+
 /// @brief gets the value out of an i2c::result, or throws with the reason it failed
 template <typename T>
 CORDL_HIDDEN ::i2c::remove_result_t<T> unwrap_result(T result) {

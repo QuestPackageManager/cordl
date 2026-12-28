@@ -1001,9 +1001,9 @@ impl CppType {
 
         let declaring_classof_call = self.classof_cpp_name();
 
-        let extract_self_class = "reinterpret_cast<Il2CppObject*>(this)->klass";
-
         let resolve_instance_slot_lines = if let Some(slot) = method.method_data.slot {
+            let find_virtual_method =
+                format!("::cordl_internals::find_virtual_method(this, {declaring_classof_call}, {slot})");
             match &template {
                 Some(template) => {
                     // generic
@@ -1013,12 +1013,7 @@ impl CppType {
                         .join(", ");
 
                     vec![
-                        format!(
-                            "auto* {METHOD_INFO_VAR_NAME}_base = THROW_UNLESS(::i2c::no_logger{{}}, (::i2c::find_method(
-                                {extract_self_class},
-                                {{{declaring_classof_call}, {slot}}}
-                            )));"
-                        ),
+                        format!("auto* {METHOD_INFO_VAR_NAME}_base = {find_virtual_method};"),
                         // make_generic has returned an i2c::result since beatsaber-hook 10, so unwrap_result
                         // hands over the pointer and throws the library's reason when there is none
                         format!(
@@ -1029,14 +1024,7 @@ impl CppType {
                         ),
                     ]
                 }
-                None => {
-                    vec![format!(
-                        "auto* {METHOD_INFO_VAR_NAME} = THROW_UNLESS(::i2c::no_logger{{}}, (::i2c::find_method(
-                            {extract_self_class},
-                            {{{declaring_classof_call}, {slot}}}
-                        )));"
-                    )]
-                }
+                None => vec![format!("auto* {METHOD_INFO_VAR_NAME} = {find_virtual_method};")],
             }
         } else {
             vec![]
