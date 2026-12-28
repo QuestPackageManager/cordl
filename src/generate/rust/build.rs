@@ -404,7 +404,7 @@ fn literal(value: &CsValue) -> Result<String> {
     }
 
     Ok(match value {
-        CsValue::String(s) => format!("{:?}", s.replace("\\\\", "\\")),
+        CsValue::String(s) => format!("{s:?}"),
         CsValue::Char(unit) => match char::from_u32((*unit).into()) {
             Some(c) => format!("__il::Il2CppChar('{}' as u16)", c.escape_default()),
             None => format!("__il::Il2CppChar({unit:#x})"), // a surrogate isn't a `char`
@@ -466,7 +466,7 @@ mod tests {
             (CsValue::F32(0.1), "0.1f32"),
             (CsValue::F32(f32::NAN), "f32::NAN"),
             (CsValue::F64(f64::NEG_INFINITY), "f64::NEG_INFINITY"),
-            (CsValue::String("a\"b".into()), r#""a\"b""#),
+            (CsValue::String("a\"b\\\n".into()), r#""a\"b\\\n""#),
             (CsValue::Null, "Default::default()"),
         ] {
             assert_eq!(literal(&value).unwrap(), expected);

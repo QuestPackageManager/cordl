@@ -921,16 +921,14 @@ impl CsType {
             Il2CppTypeEnum::String => {
                 let stru16_len = cursor.read_compressed_i32::<Endian>().unwrap();
                 if stru16_len == -1 {
-                    return CsValue::String("".to_string());
+                    return CsValue::Null;
                 }
 
                 let mut buf = vec![0u8; stru16_len as usize];
 
                 cursor.read_exact(buf.as_mut_slice()).unwrap();
 
-                let res = String::from_utf8(buf).unwrap().escape_default().to_string();
-
-                CsValue::String(res)
+                CsValue::String(String::from_utf8(buf).unwrap())
             }
             Il2CppTypeEnum::Genericinst
             | Il2CppTypeEnum::Byref

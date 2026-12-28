@@ -508,10 +508,7 @@ fn read_primitive_value(
             } else {
                 let mut buf = vec![0u8; len as usize];
                 cursor.read_exact(&mut buf)?;
-                // matches CsType::default_value_blob's own String handling
-                Ok(CsValue::String(
-                    String::from_utf8_lossy(&buf).escape_default().to_string(),
-                ))
+                Ok(CsValue::String(String::from_utf8_lossy(&buf).into_owned()))
             }
         }
         Il2CppTypeEnum::Szarray => {

@@ -1756,7 +1756,7 @@ use std::fmt;
 impl fmt::Display for CsValue {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            CsValue::String(s) => write!(f, "u\"{}\"", s),
+            CsValue::String(s) => write!(f, "u\"{}\"", s.escape_default()),
             // a surrogate can't be written as a character, only as a number
             CsValue::Char(c @ 0xd800..=0xdfff) => write!(f, "u'\\x{c:x}'"),
             CsValue::Char(c) => write!(f, "u'{}'", escape_utf16_unit(*c)),

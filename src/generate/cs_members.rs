@@ -60,6 +60,7 @@ pub struct CsMethodData {
 
 #[derive(Clone, Debug, PartialEq, PartialOrd)]
 pub enum CsValue {
+    /// Not escaped, that depends on the output
     String(String),
     /// A UTF-16 code unit, which can be half of a surrogate pair
     Char(u16),
@@ -98,7 +99,7 @@ impl CsValue {
     /// [`CsValue::Type`] and [`CsValue::Enum`] carry into actual names.
     pub fn to_display_string(&self, metadata: &CordlMetadata) -> String {
         match self {
-            CsValue::String(v) => format!("\"{v}\""),
+            CsValue::String(v) => format!("\"{}\"", v.escape_default()),
             CsValue::Char(v) => format!("'{}'", escape_utf16_unit(*v)),
             CsValue::Bool(v) => v.to_string(),
             CsValue::U8(v) => v.to_string(),
