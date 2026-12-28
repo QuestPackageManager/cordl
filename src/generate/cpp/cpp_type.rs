@@ -1087,8 +1087,10 @@ impl CppType {
         // Overridable instance methods are looked up in the vtable of the object they're called on.
         // A struct has no object header to read the class from, and nothing can derive from it,
         // so its own methods are always the right ones.
-        let is_overridable =
-            self.is_interface || ((is_virtual || is_abstract) && !is_final);
+        // An interface can also have static methods, and private ones that have no slot.
+        let is_overridable = !is_static
+            && method.method_data.slot.is_some()
+            && (self.is_interface || ((is_virtual || is_abstract) && !is_final));
         let should_resolve_slot = is_overridable && !self.is_value_type && !self.is_enum_type;
 
         let method_body = match should_resolve_slot {
