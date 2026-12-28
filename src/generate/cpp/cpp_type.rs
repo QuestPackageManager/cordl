@@ -65,6 +65,8 @@ pub const CORDL_TYPE_CONSTRAINT: &str = "::cordl_internals::type_constraint";
 pub const VALUE_TYPE_WRAPPER_SIZE: &str = "__IL2CPP_VALUE_TYPE_SIZE";
 
 pub const CORDL_NO_INCLUDE_IMPL_DEFINE: &str = "CORDL_NO_IMPL_INCLUDE";
+/// Define this when compiling the generated headers to check type sizes and field offsets
+pub const CORDL_CHECKS_DEFINE: &str = "CORDL_CHECKS";
 pub const CORDL_ACCESSOR_FIELD_PREFIX: &str = "___";
 
 pub const ENUM_PTR_TYPE: &str = "::bs_hook::EnumPtr";
@@ -308,13 +310,24 @@ impl CppType {
         // NON MEMBER DECLARATIONS
         writeln!(writer, "// Non member Declarations")?;
 
-        self.nonmember_declarations
-            .iter()
-            .try_for_each(|d| -> color_eyre::Result<()> {
+        // the size and offset asserts are only compiled when requested, one #ifdef per run of them
+        let is_assert = |d: &CppNonMember| matches!(d, CppNonMember::CppStaticAssert(_));
+        for group in self
+            .nonmember_declarations
+            .chunk_by(|a, b| is_assert(a) == is_assert(b))
+        {
+            let checks = is_assert(&group[0]);
+            if checks {
+                writeln!(writer, "#ifdef {CORDL_CHECKS_DEFINE}")?;
+            }
+            for d in group {
                 d.write(writer)?;
                 writeln!(writer)?;
-                Ok(())
-            })?;
+            }
+            if checks {
+                writeln!(writer, "#endif // {CORDL_CHECKS_DEFINE}")?;
+            }
+        }
 
         // Namespace complete
         if let Some(n) = namespace {

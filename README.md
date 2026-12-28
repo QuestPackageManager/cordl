@@ -41,6 +41,10 @@ cargo test --no-default-features --features cpp,json,rust,il2cpp_v31
 
 To add a Unity version, add it to `UNITY_VERSIONS` in `tests/common/mod.rs`.
 
+### C++ headers
+
+Define `CORDL_CHECKS` when compiling to enable the static asserts that check type sizes and field offsets. They are off by default.
+
 ### Rust bindings
 
 For a v39 game, generate and check the crate from the repository root with matching metadata and library files.
