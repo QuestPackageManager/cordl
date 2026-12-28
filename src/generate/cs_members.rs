@@ -197,6 +197,7 @@ pub struct CsField {
     pub name: String,
     pub field_ty: ResolvedType,
     pub instance: bool,
+    /// C# `readonly` or `const`
     pub readonly: bool,
     // is C# const (constant evaluated)
     // could be assumed from value though

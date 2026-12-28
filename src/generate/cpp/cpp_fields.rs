@@ -238,7 +238,7 @@ pub(crate) fn handle_const_fields(
                 let field_decl = CppFieldDecl {
                     instance: false,
                     const_expr: true,
-                    readonly: field_info.readonly,
+                    readonly: field_info.is_const,
 
                     brief_comment: Some(format!(
                         "Field {f_name} offset 0x{f_offset:x} size 0x{f_size:x}"
@@ -255,7 +255,7 @@ pub(crate) fn handle_const_fields(
                 // other type
                 let field_decl = CppFieldDecl {
                     instance: false,
-                    readonly: field_info.readonly,
+                    readonly: field_info.is_const,
                     value: None,
                     const_expr: false,
                     brief_comment: Some(format!("Field {f_name} value: {def_value:?}")),
@@ -896,7 +896,7 @@ pub fn make_cpp_field_decl(
         field_ty: field_resolved_ty,
         offset: field.offset,
         instance: field.instance,
-        readonly: field.readonly,
+        readonly: field.is_const,
         const_expr: field.is_const,
         value: field.value.as_ref().map(|v| v.to_string()),
         brief_comment: field.brief_comment.clone(),
