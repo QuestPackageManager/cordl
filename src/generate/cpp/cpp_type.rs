@@ -921,7 +921,7 @@ impl CppType {
                 .map(|t| CppTemplate::make_constrained(t, self, name_resolver)),
         };
 
-        let mut cpp_ret_type =
+        let cpp_ret_type =
             name_resolver.resolve_name(self, &method.return_type, TypeUsage::ReturnType, false);
 
         let cpp_m_name = {
@@ -1106,16 +1106,6 @@ impl CppType {
             // defaults
             ..method_decl.clone().into()
         };
-
-        // don't emit method size structs for generic methods
-
-        // don't emit method size structs for generic methods
-
-        // if type is a generic
-        let _has_template_args = self
-            .cpp_template
-            .as_ref()
-            .is_some_and(|t| !t.names.is_empty());
 
         // don't emit method size structs for generic methods
         let addr = method.method_data.addrs.unwrap_or(u64::MAX);

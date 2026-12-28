@@ -4,7 +4,7 @@ use std::io::Write;
 use crate::generate::writer::{SortLevel, Sortable, Writable, Writer};
 
 use super::cpp_members::{
-    CppCommentedString, CppConstructorDecl, CppConstructorImpl, CppFieldDecl, CppFieldImpl,
+    CppConstructorDecl, CppConstructorImpl, CppFieldDecl, CppFieldImpl,
     CppForwardDeclare, CppInclude, CppLine, CppMember, CppMethodDecl, CppMethodImpl,
     CppMethodSizeStruct, CppNestedStruct, CppNestedUnion, CppNonMember, CppParam, CppPropertyDecl,
     CppStaticAssert, CppTemplate, CppUsingAlias,
@@ -84,16 +84,6 @@ fn write_brief(writer: &mut Writer, line_prefix: &str, comment: &str) -> color_e
         }
     }
     Ok(())
-}
-
-impl Writable for CppCommentedString {
-    fn write(&self, writer: &mut Writer) -> color_eyre::Result<()> {
-        writeln!(writer, "{}", self.data)?;
-        if let Some(val) = &self.comment {
-            writeln!(writer, "// {val}")?;
-        }
-        Ok(())
-    }
 }
 
 impl Writable for CppInclude {
@@ -801,7 +791,6 @@ impl Writable for CppMember {
             CppMember::FieldImpl(f) => f.write(writer),
             CppMember::MethodDecl(m) => m.write(writer),
             CppMember::Property(p) => p.write(writer),
-            CppMember::Comment(c) => c.write(writer),
             CppMember::MethodImpl(i) => i.write(writer),
             CppMember::ConstructorDecl(c) => c.write(writer),
             CppMember::ConstructorImpl(ci) => ci.write(writer),
@@ -818,7 +807,6 @@ impl Writable for CppNonMember {
     fn write(&self, writer: &mut Writer) -> color_eyre::Result<()> {
         match self {
             CppNonMember::SizeStruct(ss) => ss.write(writer),
-            CppNonMember::Comment(c) => c.write(writer),
             CppNonMember::CppUsingAlias(alias) => alias.write(writer),
             CppNonMember::CppLine(line) => line.write(writer),
             CppNonMember::CppStaticAssert(sa) => sa.write(writer),
@@ -840,7 +828,6 @@ impl Sortable for CppMember {
             CppMember::NestedUnion(t) => t.sort_level(),
             CppMember::CppUsingAlias(t) => t.sort_level(),
             CppMember::CppStaticAssert(_) => SortLevel::Unknown,
-            CppMember::Comment(_) => SortLevel::Unknown,
             CppMember::CppLine(_) => SortLevel::Unknown,
         }
     }
@@ -852,7 +839,6 @@ impl Sortable for CppNonMember {
             CppNonMember::SizeStruct(ss) => ss.sort_level(),
             CppNonMember::CppUsingAlias(t) => t.sort_level(),
             CppNonMember::CppStaticAssert(_) => SortLevel::Unknown,
-            CppNonMember::Comment(_) => SortLevel::Unknown,
             CppNonMember::CppLine(_) => SortLevel::Unknown,
         }
     }

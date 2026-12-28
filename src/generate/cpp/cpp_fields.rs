@@ -20,7 +20,7 @@ use brocolib::global_metadata::TypeDefinitionIndex;
 use super::config::CppGenerationConfig;
 use super::cpp_members::{
     CppFieldDecl, CppFieldImpl, CppInclude, CppNestedStruct, CppNestedUnion, CppNonMember,
-    CppStaticAssert, CppTemplate, WritableDebug,
+    CppStaticAssert, WritableDebug,
 };
 use super::cpp_members::{
     CppLine, CppMember, CppMethodDecl, CppMethodImpl, CppParam, CppPropertyDecl,
@@ -410,6 +410,28 @@ pub(crate) fn fixup_backing_field(fieldname: &str) -> String {
     format!("{CORDL_ACCESSOR_FIELD_PREFIX}{fieldname}")
 }
 
+/// Adds a property for an instance field, with a getter and a setter that access its backing field
+fn add_field_accessors(
+    cpp_type: &mut CppType,
+    field: &CsField,
+    name_resolver: &CppNameResolver,
+    config: &CppGenerationConfig,
+) {
+    let cpp_field_decl = make_cpp_field_decl(cpp_type, field, name_resolver, config);
+
+    let prop = prop_decl_from_fieldinfo(name_resolver.cordl_metadata, field, &cpp_field_decl);
+    let (accessor_decls, accessor_impls) =
+        prop_methods_from_fieldinfo(field, cpp_type, name_resolver, config);
+
+    cpp_type.declarations.push(CppMember::Property(prop).into());
+    cpp_type
+        .declarations
+        .extend(accessor_decls.into_iter().map(|m| Arc::new(CppMember::MethodDecl(m))));
+    cpp_type
+        .implementations
+        .extend(accessor_impls.into_iter().map(|m| Arc::new(CppMember::MethodImpl(m))));
+}
+
 pub(crate) fn handle_valuetype_fields(
     cpp_type: &mut CppType,
     fields: &[CsField],
@@ -429,31 +451,7 @@ pub(crate) fn handle_valuetype_fields(
     // instance fields for explicit layout value types are special
     if t.is_explicit_layout() {
         for field_info in fields.iter().filter(|f| f.instance) {
-            // don't get a template that has no names
-            let template = cpp_type
-                .cpp_template
-                .clone()
-                .filter(|t| !t.names.is_empty());
-
-            let cpp_field_decl = make_cpp_field_decl(cpp_type, field_info, name_resolver, config);
-
-            let prop = prop_decl_from_fieldinfo(metadata, field_info, &cpp_field_decl);
-            let (accessor_decls, accessor_impls) =
-                prop_methods_from_fieldinfo(field_info, template, cpp_type, name_resolver, config);
-
-            cpp_type.declarations.push(CppMember::Property(prop).into());
-
-            accessor_decls.into_iter().for_each(|method| {
-                cpp_type
-                    .declarations
-                    .push(CppMember::MethodDecl(method).into());
-            });
-
-            accessor_impls.into_iter().for_each(|method| {
-                cpp_type
-                    .implementations
-                    .push(CppMember::MethodImpl(method).into());
-            });
+            add_field_accessors(cpp_type, field_info, name_resolver, config);
         }
 
         let backing_fields = fields
@@ -544,9 +542,7 @@ fn may_hold_references(ty: &Il2CppType, metadata: &CordlMetadata) -> bool {
 
 pub(crate) fn prop_methods_from_fieldinfo(
     field: &CsField,
-    field_template: Option<CppTemplate>,
     cpp_type: &mut CppType,
-
     name_resolver: &CppNameResolver,
     config: &CppGenerationConfig,
 ) -> (Vec<CppMethodDecl>, Vec<CppMethodImpl>) {
@@ -748,34 +744,7 @@ pub(crate) fn handle_referencetype_fields(
     }
 
     for field_info in fields.iter().filter(|f| f.instance) {
-        // don't get a template that has no names
-        let template = cpp_type
-            .cpp_template
-            .clone()
-            .and_then(|t| match t.names.is_empty() {
-                true => None,
-                false => Some(t),
-            });
-
-        let cpp_field_decl = make_cpp_field_decl(cpp_type, field_info, name_resolver, config);
-
-        let prop = prop_decl_from_fieldinfo(metadata, field_info, &cpp_field_decl);
-        let (accessor_decls, accessor_impls) =
-            prop_methods_from_fieldinfo(field_info, template, cpp_type, name_resolver, config);
-
-        cpp_type.declarations.push(CppMember::Property(prop).into());
-
-        accessor_decls.into_iter().for_each(|method| {
-            cpp_type
-                .declarations
-                .push(CppMember::MethodDecl(method).into());
-        });
-
-        accessor_impls.into_iter().for_each(|method| {
-            cpp_type
-                .implementations
-                .push(CppMember::MethodImpl(method).into());
-        });
+        add_field_accessors(cpp_type, field_info, name_resolver, config);
     }
 
     let backing_fields = fields

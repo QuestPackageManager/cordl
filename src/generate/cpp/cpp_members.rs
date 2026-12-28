@@ -296,12 +296,6 @@ pub struct CppForwardDeclare {
     pub literals: Option<Vec<String>>,
 }
 
-#[derive(Debug, Clone, Eq, Hash, PartialEq, PartialOrd)]
-pub struct CppCommentedString {
-    pub data: String,
-    pub comment: Option<String>,
-}
-
 #[derive(Debug, Hash, PartialEq, Eq, PartialOrd, Ord, Clone)]
 pub struct CppInclude {
     pub include: PathBuf,
@@ -327,7 +321,6 @@ pub enum CppMember {
     NestedStruct(CppNestedStruct),
     NestedUnion(CppNestedUnion),
     CppUsingAlias(CppUsingAlias),
-    Comment(CppCommentedString),
     CppStaticAssert(CppStaticAssert),
     CppLine(CppLine),
 }
@@ -336,7 +329,6 @@ pub enum CppMember {
 pub enum CppNonMember {
     SizeStruct(Box<CppMethodSizeStruct>),
     CppUsingAlias(CppUsingAlias),
-    Comment(CppCommentedString),
     CppStaticAssert(CppStaticAssert),
     CppLine(CppLine),
 }
