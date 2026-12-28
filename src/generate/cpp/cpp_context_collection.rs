@@ -5,7 +5,7 @@ use std::{
 };
 
 use itertools::Itertools;
-use log::{info, trace, warn};
+use log::{info, trace};
 use pathdiff::diff_paths;
 
 use crate::generate::{
@@ -177,15 +177,8 @@ impl CppContextCollection {
     }
 
     pub fn write_all(&self, config: &CppGenerationConfig) -> color_eyre::Result<()> {
-        let contexts = self.contexts_by_path();
-
-        let dropped = self.all_contexts.len() - contexts.len();
-        if dropped > 0 {
-            warn!("Skipped {dropped} types that have the same name as a type of another assembly");
-        }
-
-        let amount = contexts.len() as f64;
-        contexts.into_iter().enumerate().try_for_each(|(i, c)| {
+        let amount = self.all_contexts.len() as f64;
+        self.all_contexts.values().enumerate().try_for_each(|(i, c)| {
             trace!(
                 "Writing {:.4}% ({}/{}) {}",
                 (i as f64 / amount * 100.0),
@@ -195,19 +188,6 @@ impl CppContextCollection {
             );
             c.write(config)
         })
-    }
-
-    /// The context to write to each path, in a stable order.
-    ///
-    /// Assemblies can have types with the same full name, such as `SR`, which have the same path.
-    /// The first one that isn't empty is used, so that the output is the same on every run.
-    fn contexts_by_path(&self) -> Vec<&CppContext> {
-        self.all_contexts
-            .iter()
-            .sorted_by_key(|(tag, c)| (c.typedef_types.is_empty(), **tag))
-            .map(|(_, c)| c)
-            .unique_by(|c| &c.fundamental_path)
-            .collect()
     }
 
     pub fn write_namespace_headers(&self, config: &CppGenerationConfig) -> color_eyre::Result<()> {

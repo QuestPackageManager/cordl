@@ -160,6 +160,7 @@ fn main() -> color_eyre::Result<()> {
 
         name_to_tdi: Default::default(),
         blacklisted_types: Default::default(),
+        duplicate_types: Default::default(),
         tdi_to_image: Default::default(),
         custom_attributes_by_image: Default::default(),
         pointer_size: generate::metadata::PointerSize::Bytes8,
@@ -285,6 +286,7 @@ fn main() -> color_eyre::Result<()> {
         };
         // blacklist_types("<>c__DisplayClass");
     }
+    metadata.find_duplicate_types();
     {
         // First, make all the contexts
         info!("Making types");
@@ -297,7 +299,7 @@ fn main() -> color_eyre::Result<()> {
             let _ty = &metadata.metadata_registration.types[ty_def.byval_type_index.idx()];
 
             // only make the roots
-            if ty_def.declaring_type_index.idx_is_valid() {
+            if ty_def.declaring_type_index.idx_is_valid() || metadata.is_duplicate_type(tdi) {
                 continue;
             }
 
@@ -323,7 +325,7 @@ fn main() -> color_eyre::Result<()> {
 
             let ty_def = &metadata.metadata.global_metadata.type_definitions[tdi];
 
-            if !ty_def.declaring_type_index.idx_is_valid() {
+            if !ty_def.declaring_type_index.idx_is_valid() || metadata.is_duplicate_type(tdi) {
                 continue;
             }
 
@@ -425,7 +427,9 @@ fn main() -> color_eyre::Result<()> {
                 (tdi_u64 as f64 / total as f64 * 100.0)
             );
 
-            cs_context_collection.fill(CsTypeTag::TypeDefinitionIndex(tdi), &metadata);
+            if !metadata.is_duplicate_type(tdi) {
+                cs_context_collection.fill(CsTypeTag::TypeDefinitionIndex(tdi), &metadata);
+            }
         }
     }
 

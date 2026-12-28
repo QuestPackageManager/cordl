@@ -222,6 +222,11 @@ pub fn prefix_with_attributes(
     }
 }
 
+/// The type that is generated for `tag`, or `tag` itself if there isn't any
+fn deduplicated(tag: CsTypeTag, metadata: &CordlMetadata) -> CsTypeTag {
+    metadata.deduplicated(tag).unwrap_or(tag)
+}
+
 /// Finds and decodes the custom attributes attached to `token`, a member declared on
 /// `declaring_tdi` (used only to find the right image - tokens are only unique within it).
 /// Returns an empty vec if the member has none, or if decoding fails.
@@ -340,7 +345,7 @@ fn decode_custom_attributes_at(
         data_pos = cursor.position();
 
         attributes.push(CsAttribute {
-            attribute_type: attribute_tdi.into(),
+            attribute_type: deduplicated(attribute_tdi.into(), metadata),
             arguments,
             named_arguments,
         });
@@ -461,10 +466,8 @@ fn read_value_of_tagged_type(
                     .types
                     .get(idx as usize)
                     .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "typeof() type index out of range".to_string()))?;
-                Ok(CsValue::Type(CsTypeTag::from_type_data(
-                    ty.data,
-                    metadata.metadata,
-                )))
+                let tag = CsTypeTag::from_type_data(ty.data, metadata.metadata);
+                Ok(CsValue::Type(deduplicated(tag, metadata)))
             }
         }
         TaggedType::Enum(enum_type_idx) => {
@@ -473,7 +476,10 @@ fn read_value_of_tagged_type(
                 .types
                 .get(enum_type_idx)
                 .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "enum type index out of range".to_string()))?;
-            let tag: CsTypeTag = CsTypeTag::from_type_data(enum_ty.data, metadata.metadata);
+            let tag = deduplicated(
+                CsTypeTag::from_type_data(enum_ty.data, metadata.metadata),
+                metadata,
+            );
             let backing = enum_backing_element_type(metadata, enum_ty);
             let value = read_primitive_value(backing, cursor, metadata)?;
             Ok(CsValue::Enum(tag, Box::new(value)))
