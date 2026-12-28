@@ -21,7 +21,7 @@ use std::{
 };
 
 use super::{
-    config::STATIC_CONFIG,
+    config::CppGenerationConfig,
     cpp_context::CppContext,
     cpp_name_resolver::CppNameResolver,
     cpp_type::{
@@ -296,12 +296,6 @@ pub struct CppForwardDeclare {
     pub literals: Option<Vec<String>>,
 }
 
-#[derive(Debug, Clone, Eq, Hash, PartialEq, PartialOrd)]
-pub struct CppCommentedString {
-    pub data: String,
-    pub comment: Option<String>,
-}
-
 #[derive(Debug, Hash, PartialEq, Eq, PartialOrd, Ord, Clone)]
 pub struct CppInclude {
     pub include: PathBuf,
@@ -327,7 +321,6 @@ pub enum CppMember {
     NestedStruct(CppNestedStruct),
     NestedUnion(CppNestedUnion),
     CppUsingAlias(CppUsingAlias),
-    Comment(CppCommentedString),
     CppStaticAssert(CppStaticAssert),
     CppLine(CppLine),
 }
@@ -336,7 +329,6 @@ pub enum CppMember {
 pub enum CppNonMember {
     SizeStruct(Box<CppMethodSizeStruct>),
     CppUsingAlias(CppUsingAlias),
-    Comment(CppCommentedString),
     CppStaticAssert(CppStaticAssert),
     CppLine(CppLine),
 }
@@ -482,6 +474,7 @@ impl PartialEq for CppMethodDecl {
             && self.is_const == other.is_const
             && self.is_no_except == other.is_no_except
             && self.is_implicit_operator == other.is_implicit_operator
+            && self.is_explicit_operator == other.is_explicit_operator
             && self.is_inline == other.is_inline
             && self.brief == other.brief
             // can't gurantee body is equal
@@ -842,15 +835,15 @@ impl CppParam {
 
 impl CppInclude {
     // smelly use of config but whatever
-    pub fn new_context_typedef(context: &CppContext) -> Self {
+    pub fn new_context_typedef(context: &CppContext, config: &CppGenerationConfig) -> Self {
         Self {
-            include: diff_paths(&context.typedef_path, &STATIC_CONFIG.header_path).unwrap(),
+            include: diff_paths(&context.typedef_path, &config.header_path).unwrap(),
             system: false,
         }
     }
-    pub fn new_context_typeimpl(context: &CppContext) -> Self {
+    pub fn new_context_typeimpl(context: &CppContext, config: &CppGenerationConfig) -> Self {
         Self {
-            include: diff_paths(&context.type_impl_path, &STATIC_CONFIG.header_path).unwrap(),
+            include: diff_paths(&context.type_impl_path, &config.header_path).unwrap(),
             system: false,
         }
     }

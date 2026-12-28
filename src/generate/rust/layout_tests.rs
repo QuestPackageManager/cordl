@@ -42,7 +42,22 @@ struct WrittenTest {
     is_clang_only: bool,
 }
 
-const WRITTEN_TESTS: [WrittenTest; 4] = [
+const WRITTEN_TESTS: [WrittenTest; 6] = [
+    WrittenTest {
+        path: "tests/explicit_layout.rs",
+        contents: include_str!("../../../cordl_internals_rs/layout_tests/tests/explicit_layout.rs"),
+        needs: &[("cordl_class_UnityEngine+Color32", &[])],
+        is_clang_only: false,
+    },
+    WrittenTest {
+        path: "tests/enums.rs",
+        contents: include_str!("../../../cordl_internals_rs/layout_tests/tests/enums.rs"),
+        needs: &[
+            ("cordl_class_System+DayOfWeek", &[]),
+            ("cordl_class_UnityEngine+KeyCode", &[]),
+        ],
+        is_clang_only: false,
+    },
     WrittenTest {
         path: "tests/generics.rs",
         contents: include_str!("../../../cordl_internals_rs/layout_tests/tests/generics.rs"),
@@ -213,7 +228,7 @@ fn layout_test(
     for (field, offset) in definition.fields(metadata.metadata).iter().zip(offsets) {
         let name = ident(field.name(metadata.metadata));
         // Not the static fields, or the ones of a struct with an explicit
-        // layout, which has only padding of the right size.
+        // layout, which has accessors instead.
         if ty.fields.iter().any(|f| f.name == name) {
             writeln!(test, "        {name}: {:#x},", offset - header).unwrap();
         }

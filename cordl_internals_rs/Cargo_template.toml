@@ -30,5 +30,8 @@ release_glue = []
 # Give every interface and abstract class a trait of its overridable
 # methods, for implementing them in Rust (see src/__cordl/dsl.rs).
 traits = []
+# Give enums `name`, `from_name`, `from_value`, `values`, `Display` and
+# `FromStr`.
+enum_names = []
 
 #cordl_features

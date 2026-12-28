@@ -74,6 +74,19 @@ impl<const N: usize, A> Debug for Padding<N, A> {
     }
 }
 
+/// No constant of an enum has this name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnknownEnumName {
+    pub enum_name: &'static str,
+    pub name: String,
+}
+impl std::fmt::Display for UnknownEnumName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} has no constant {:?}", self.enum_name, self.name)
+    }
+}
+impl std::error::Error for UnknownEnumName {}
+
 /// Finds a method the first time it is called: `(is_static, name)`.
 ///
 /// A plain function pointer rather than a closure, so that the caches below

@@ -17,7 +17,7 @@ use crate::{
     Endian,
     data::{
         name_components::NameComponents,
-        type_resolver::{ResolvedType, TypeResolver, TypeUsage},
+        type_resolver::{ResolvedType, ResolvedTypeData, TypeResolver, TypeUsage},
     },
     generate::{
         cs_attributes,
@@ -324,19 +324,31 @@ impl CsType {
         let attributes =
             cs_attributes::decode_custom_attributes(metadata, declaring_tdi, param.token);
 
+        // The resolver uses runtime In/Out flags for readonly references.
+        // IsReadOnlyAttribute could cover additional cases, but we intentionally
+        // skip that extra per-parameter scan.
+        let il2cpp_ty = type_resolver.resolve_type(
+            self,
+            param.type_index.idx(),
+            TypeUsage::Parameter,
+            false,
+        );
+        let flags = il2cpp_ty.get_type(metadata);
+        let modifiers = match &il2cpp_ty.data {
+            ResolvedTypeData::ByRefConst(_) => CsParamFlags::IN,
+            // [In, Out] is a `ref`
+            ResolvedTypeData::ByRef(_) if flags.is_param_out() && !flags.is_param_in() => {
+                CsParamFlags::OUT
+            }
+            ResolvedTypeData::ByRef(_) => CsParamFlags::REF,
+            _ => CsParamFlags::empty(),
+        };
+
         CsParam {
             name: param.name(metadata.metadata).to_owned(),
             def_value,
-            // The resolver uses runtime In/Out flags for readonly references.
-            // IsReadOnlyAttribute could cover additional cases, but we intentionally
-            // skip that extra per-parameter scan.
-            il2cpp_ty: type_resolver.resolve_type(
-                self,
-                param.type_index.idx(),
-                TypeUsage::Parameter,
-                false,
-            ),
-            modifiers: CsParamFlags::empty(),
+            il2cpp_ty,
+            modifiers,
             attributes,
         }
     }
@@ -504,7 +516,7 @@ impl CsType {
                     offset: f_offset,
                     size: f_size,
                     instance: !f_type.is_static() && !f_type.is_constant(),
-                    readonly: f_type.is_constant(),
+                    readonly: f_type.is_init_only() || f_type.is_constant(),
                     brief_comment: Some(brief_comment),
                     // RVA-backed static data also has default-value metadata;
                     // only literal fields are C# constants.
@@ -666,14 +678,13 @@ impl CsType {
             let p_setter = (prop.set != u32::MAX).then(|| prop.set_method(t, metadata.metadata));
             let p_getter = (prop.get != u32::MAX).then(|| prop.get_method(t, metadata.metadata));
 
-            // if this is a static property, skip emitting a cpp property since those can't be static
-            if p_getter.or(p_setter).unwrap().is_static_method() {
-                continue;
-            }
-
             let p_type_index = match p_getter {
                 Some(g) => g.return_type.idx(),
-                None => p_setter.unwrap().parameters(metadata.metadata)[0].type_index.idx(),
+                // the value comes after the indices
+                None => {
+                    let parameters = p_setter.unwrap().parameters(metadata.metadata);
+                    parameters.last().unwrap().type_index.idx()
+                }
             };
 
             let _p_type = metadata
@@ -685,7 +696,8 @@ impl CsType {
             let _abstr = p_getter.is_some_and(|p| p.is_abstract_method())
                 || p_setter.is_some_and(|p| p.is_abstract_method());
 
-            let index = p_getter.is_some_and(|p| p.parameter_count > 0);
+            let index = p_getter.is_some_and(|p| p.parameter_count > 0)
+                || p_setter.is_some_and(|p| p.parameter_count > 1);
 
             // Need to include this type
             let prop_ty = type_resolver.resolve_type(self, p_type_index, TypeUsage::Property, true);
@@ -710,7 +722,7 @@ impl CsType {
                 }),
                 indexable: index,
                 brief_comment,
-                instance: true,
+                instance: !p_getter.or(p_setter).unwrap().is_static_method(),
                 attributes,
             });
         }
@@ -909,16 +921,14 @@ impl CsType {
             Il2CppTypeEnum::String => {
                 let stru16_len = cursor.read_compressed_i32::<Endian>().unwrap();
                 if stru16_len == -1 {
-                    return CsValue::String("".to_string());
+                    return CsValue::Null;
                 }
 
                 let mut buf = vec![0u8; stru16_len as usize];
 
                 cursor.read_exact(buf.as_mut_slice()).unwrap();
 
-                let res = String::from_utf8(buf).unwrap().escape_default().to_string();
-
-                CsValue::String(res)
+                CsValue::String(String::from_utf8(buf).unwrap())
             }
             Il2CppTypeEnum::Genericinst
             | Il2CppTypeEnum::Byref

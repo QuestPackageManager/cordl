@@ -58,6 +58,7 @@ pub const TYPE_ATTRIBUTE_SPECIAL_NAME: u32 = 0x00000400;
 pub const FIELD_ATTRIBUTE_PUBLIC: u16 = 0x0006;
 pub const FIELD_ATTRIBUTE_PRIVATE: u16 = 0x0001;
 pub const FIELD_ATTRIBUTE_STATIC: u16 = 0x0010;
+pub const FIELD_ATTRIBUTE_INIT_ONLY: u16 = 0x0020;
 pub const FIELD_ATTRIBUTE_LITERAL: u16 = 0x0040;
 
 // ECMA-335 II.23.1.7 GenericParamAttributes
@@ -174,6 +175,7 @@ impl ParameterDefinitionExtensions for Il2CppType {
 pub trait TypeExtentions {
     fn is_static(&self) -> bool;
     fn is_constant(&self) -> bool;
+    fn is_init_only(&self) -> bool;
     fn is_byref(&self) -> bool;
 
     fn fill_generic_inst<'a>(
@@ -191,6 +193,11 @@ impl TypeExtentions for Il2CppType {
     // FIELD_ATTRIBUTE_LITERAL
     fn is_constant(&self) -> bool {
         (self.attrs & FIELD_ATTRIBUTE_LITERAL) != 0
+    }
+
+    // FIELD_ATTRIBUTE_INIT_ONLY
+    fn is_init_only(&self) -> bool {
+        (self.attrs & FIELD_ATTRIBUTE_INIT_ONLY) != 0
     }
 
     fn is_byref(&self) -> bool {

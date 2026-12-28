@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use itertools::Itertools;
 
@@ -7,7 +7,10 @@ use serde::{Deserialize, Serialize};
 use crate::generate::{
     cs_attributes::CsAttribute,
     cs_context_collection::TypeContextCollection,
-    cs_members::{CsField, CsGenericContainer, CsMethod, CsParam, CsParamFlags, CsProperty, CsValue},
+    cs_members::{
+        CsField, CsGenericContainer, CsMethod, CsParam, CsParamFlags, CsProperty, CsValue,
+        escape_utf16_unit,
+    },
     cs_type::CsType,
     cs_type_tag::CsTypeTag,
     metadata::CordlMetadata,
@@ -21,7 +24,7 @@ use super::{
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct JsonTable {
     /// associated with types by their index in types_table
-    pub types: HashMap<usize, JsonType>,
+    pub types: BTreeMap<usize, JsonType>,
     pub types_table: Vec<JsonTypeTag>,
 }
 
@@ -44,6 +47,9 @@ pub struct JsonType {
     pub children: Vec<JsonType>,
     pub tag: JsonTypeTag,
     pub parent: Option<JsonResolvedTypeData>,
+    /// The interfaces in the type's own metadata, not those of its parent
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub interfaces: Vec<JsonResolvedTypeData>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub generic_container: Option<JsonGenericContainer>,
 
@@ -67,6 +73,9 @@ pub struct JsonField {
     pub is_const: bool,
     pub readonly: bool,
     pub offset: Option<u32>,
+    /// The value of a constant, such as an enum member
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<JsonValue>,
 
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub attributes: Vec<JsonAttribute>,
@@ -78,8 +87,10 @@ pub struct JsonProperty {
     pub ty_tag: JsonResolvedTypeData,
     pub instance: bool,
     pub indexable: bool,
+    /// The [`JsonMethod::index`] and name of the method
     #[serde(skip_serializing_if = "Option::is_none")]
     pub getter: Option<(u32, String)>,
+    /// The [`JsonMethod::index`] and name of the method
     #[serde(skip_serializing_if = "Option::is_none")]
     pub setter: Option<(u32, String)>,
 
@@ -99,6 +110,8 @@ type JsonGenericContainer = Vec<JsonGenericArgument>;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct JsonMethod {
     pub name: String,
+    /// Index into the methods of the metadata
+    pub index: u32,
     pub ret: String,
     pub ret_ty_tag: JsonResolvedTypeData,
     pub parameters: Vec<JsonParam>,
@@ -146,7 +159,7 @@ fn attribute_type_name(tag: CsTypeTag, metadata: &CordlMetadata) -> String {
 fn make_value(value: &CsValue, metadata: &CordlMetadata) -> JsonValue {
     match value {
         CsValue::String(v) => JsonValue::String(v.clone()),
-        CsValue::Char(v) => JsonValue::Char(v.clone()),
+        CsValue::Char(v) => JsonValue::Char(escape_utf16_unit(*v)),
         CsValue::Bool(v) => JsonValue::Bool(*v),
         CsValue::U8(v) => JsonValue::U8(*v),
         CsValue::U16(v) => JsonValue::U16(*v),
@@ -211,6 +224,12 @@ fn make_field(field: &CsField, name_resolver: &JsonNameResolver) -> JsonField {
         instance: field.instance,
         is_const: field.is_const,
         readonly: field.readonly,
+        // static arrays have their initial data as a value, but aren't constants
+        value: field
+            .value
+            .as_ref()
+            .filter(|_| field.is_const)
+            .map(|v| make_value(v, name_resolver.cordl_metadata)),
         attributes: make_attributes(&field.attributes, name_resolver.cordl_metadata),
     }
 }
@@ -291,8 +310,9 @@ fn make_method(method: &CsMethod, name_resolver: &JsonNameResolver) -> JsonMetho
         .collect_vec();
 
     let json_method_info = JsonMethodInfo {
-        addrs: method.method_data.addrs,
-        estimated_size: method.method_data.estimated_size,
+        // the metadata uses 0 and the maximum for methods without code, such as generic ones
+        addrs: method.method_data.addrs.filter(|addr| *addr != 0),
+        estimated_size: method.method_data.estimated_size.filter(|size| *size != usize::MAX),
         slot: method.method_data.slot,
     };
 
@@ -303,6 +323,7 @@ fn make_method(method: &CsMethod, name_resolver: &JsonNameResolver) -> JsonMetho
 
     JsonMethod {
         name: method.name.to_string(),
+        index: method.method_index.index(),
         parameters: params,
         instance: method.instance,
         ret: ret_ty_name,
@@ -325,6 +346,8 @@ pub fn make_type(
     };
 
     let parent: Option<JsonResolvedTypeData> = td.parent.clone().map(|p| p.into());
+
+    let interfaces = td.interfaces.iter().cloned().map(|i| i.into()).collect_vec();
 
     let fields = td
         .fields
@@ -380,6 +403,7 @@ pub fn make_type(
         size,
         tag: td.self_tag.into(),
         parent,
+        interfaces,
         generic_instatiation,
         attributes: make_attributes(&td.attributes, metadata),
     }

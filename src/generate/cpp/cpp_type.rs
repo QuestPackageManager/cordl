@@ -23,6 +23,7 @@ use crate::{
         cs_attributes,
         cs_members::{
             CSMethodFlags, CsConstructor, CsField, CsMethod, CsParam, CsProperty, CsValue,
+            escape_utf16_unit,
         },
         cs_type::CsType,
         cs_type_tag::CsTypeTag,
@@ -445,29 +446,12 @@ impl CppType {
         metadata: &CordlMetadata,
         config: &CppGenerationConfig,
     ) {
-        // Nested type unnesting fix
-        let Some(declaring_tag) = cs_type.declaring_ty.as_ref() else {
+        // Nested types are written next to the type that declares them, so their name has the names
+        // of all their declaring types, from the outermost one
+        let Some(declaring_types) = cs_type.cs_name_components.declaring_types.as_ref() else {
             return;
         };
-
-        let mut declaring_td = declaring_tag
-            .get_tdi()
-            .get_type_definition(metadata.metadata);
-        let mut declaring_name = declaring_td.get_name_components(metadata.metadata).name;
-
-        while declaring_td.declaring_type_index.idx_is_valid() {
-            let declaring_ty =
-                &metadata.metadata_registration.types[declaring_td.declaring_type_index.idx()];
-
-            let declaring_tag = CsTypeTag::from_type_data(declaring_ty.data, metadata.metadata);
-
-            declaring_td = declaring_tag
-                .get_tdi()
-                .get_type_definition(metadata.metadata);
-
-            let name = declaring_td.get_name_components(metadata.metadata).name;
-            declaring_name = format!("{declaring_name}_{name}",);
-        }
+        let declaring_name = declaring_types.join("_");
 
         let context_td = context_tag.get_tdi().get_type_definition(metadata.metadata);
         let declaring_namespace = context_td.namespace(metadata.metadata);
@@ -554,7 +538,11 @@ impl CppType {
         self.make_fields(cs_type.fields, name_resolver, config);
         self.make_methods(cs_type.methods, name_resolver, config);
         self.make_properties(cs_type.properties, name_resolver, config);
-        self.make_constructors(cs_type.constructors, name_resolver, config);
+        // An object of an abstract class has no implementation for its abstract methods, and il2cpp
+        // doesn't check for that when it allocates one
+        if !cs_type.is_abstract {
+            self.make_constructors(cs_type.constructors, name_resolver, config);
+        }
 
         self.make_parent(cs_type.parent, name_resolver);
         self.make_interfaces(cs_type.interfaces, name_resolver, config);
@@ -750,7 +738,7 @@ impl CppType {
 
         self.requirements.add_impl_include(
             Some(base_type_cpp_type),
-            CppInclude::new_context_typeimpl(base_type_context),
+            CppInclude::new_context_typeimpl(base_type_context, name_resolver.config),
         );
 
         self.parent = Some(parent_name.remove_pointer().combine_all());
@@ -889,7 +877,7 @@ impl CppType {
                     nested.generic_instantiations_args_types.is_none(),
                 );
                 let fd = CppForwardDeclare::from_cpp_type(nested);
-                let inc = CppInclude::new_context_typedef(nested_context);
+                let inc = CppInclude::new_context_typedef(nested_context, config);
 
                 (alias, fd, inc)
             })
@@ -933,7 +921,7 @@ impl CppType {
                 .map(|t| CppTemplate::make_constrained(t, self, name_resolver)),
         };
 
-        let mut cpp_ret_type =
+        let cpp_ret_type =
             name_resolver.resolve_name(self, &method.return_type, TypeUsage::ReturnType, false);
 
         let cpp_m_name = {
@@ -1001,9 +989,9 @@ impl CppType {
 
         let declaring_classof_call = self.classof_cpp_name();
 
-        let extract_self_class = "reinterpret_cast<Il2CppObject*>(this)->klass";
-
         let resolve_instance_slot_lines = if let Some(slot) = method.method_data.slot {
+            let find_virtual_method =
+                format!("::cordl_internals::find_virtual_method(this, {declaring_classof_call}, {slot})");
             match &template {
                 Some(template) => {
                     // generic
@@ -1013,12 +1001,7 @@ impl CppType {
                         .join(", ");
 
                     vec![
-                        format!(
-                            "auto* {METHOD_INFO_VAR_NAME}_base = THROW_UNLESS(::i2c::no_logger{{}}, (::i2c::find_method(
-                                {extract_self_class},
-                                {{{declaring_classof_call}, {slot}}}
-                            )));"
-                        ),
+                        format!("auto* {METHOD_INFO_VAR_NAME}_base = {find_virtual_method};"),
                         // make_generic has returned an i2c::result since beatsaber-hook 10, so unwrap_result
                         // hands over the pointer and throws the library's reason when there is none
                         format!(
@@ -1029,21 +1012,22 @@ impl CppType {
                         ),
                     ]
                 }
-                None => {
-                    vec![format!(
-                        "auto* {METHOD_INFO_VAR_NAME} = THROW_UNLESS(::i2c::no_logger{{}}, (::i2c::find_method(
-                            {extract_self_class},
-                            {{{declaring_classof_call}, {slot}}}
-                        )));"
-                    )]
-                }
+                None => vec![format!("auto* {METHOD_INFO_VAR_NAME} = {find_virtual_method};")],
             }
         } else {
             vec![]
         };
 
-        let params_types_format: String = CppParam::params_types(&method_decl.parameters)
-            .map(|t| format!("::i2c::type_of<{t}>()"))
+        let params_types_format: String = method
+            .parameters
+            .iter()
+            .zip(&method_decl.parameters)
+            .map(|(cs_param, param)| {
+                let ty = name_resolver
+                    .resolve_lookup_name(self, &cs_param.il2cpp_ty)
+                    .map_or_else(|| param.ty.clone(), |ty| ty.combine_all());
+                format!("::i2c::type_of<{ty}>()")
+            })
             .join(", ");
 
         let method_info_lines = match &template {
@@ -1084,9 +1068,14 @@ impl CppType {
                 .join(", ")
         )];
 
-        // instance methods should resolve slots if this is an interface, or if this is a virtual/abstract method, and not a final method
-        // static methods can't be virtual or interface anyway so checking for that here is irrelevant
-        let should_resolve_slot = self.is_interface || ((is_virtual || is_abstract) && !is_final);
+        // Overridable instance methods are looked up in the vtable of the object they're called on.
+        // A struct has no object header to read the class from, and nothing can derive from it,
+        // so its own methods are always the right ones.
+        // An interface can also have static methods, and private ones that have no slot.
+        let is_overridable = !is_static
+            && method.method_data.slot.is_some()
+            && (self.is_interface || ((is_virtual || is_abstract) && !is_final));
+        let should_resolve_slot = is_overridable && !self.is_value_type && !self.is_enum_type;
 
         let method_body = match should_resolve_slot {
             true => resolve_instance_slot_lines
@@ -1117,16 +1106,6 @@ impl CppType {
             // defaults
             ..method_decl.clone().into()
         };
-
-        // don't emit method size structs for generic methods
-
-        // don't emit method size structs for generic methods
-
-        // if type is a generic
-        let _has_template_args = self
-            .cpp_template
-            .as_ref()
-            .is_some_and(|t| !t.names.is_empty());
 
         // don't emit method size structs for generic methods
         let addr = method.method_data.addrs.unwrap_or(u64::MAX);
@@ -1251,7 +1230,7 @@ impl CppType {
         #[cfg(feature = "il2cpp_v29")]
         let aligned_calculated_size = match size_info.natural_alignment as u32 {
             0 => size_info.calculated_instance_size,
-            alignment => (size_info.calculated_instance_size + alignment) & !(alignment - 1),
+            alignment => (size_info.calculated_instance_size + alignment - 1) & !(alignment - 1),
         };
         #[cfg(any(feature = "il2cpp_v31", feature = "il2cpp_v39"))]
         let aligned_calculated_size = size_info.calculated_instance_size;
@@ -1777,8 +1756,10 @@ use std::fmt;
 impl fmt::Display for CsValue {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            CsValue::String(s) => write!(f, "u\"{}\"", s),
-            CsValue::Char(s) => write!(f, "u'{}'", s),
+            CsValue::String(s) => write!(f, "u\"{}\"", s.escape_default()),
+            // a surrogate can't be written as a character, only as a number
+            CsValue::Char(c @ 0xd800..=0xdfff) => write!(f, "u'\\x{c:x}'"),
+            CsValue::Char(c) => write!(f, "u'{}'", escape_utf16_unit(*c)),
             CsValue::Bool(v) => write!(f, "{}", if *v { "true" } else { "false" }),
             CsValue::U8(x) => write!(f, "static_cast<uint8_t>(0x{:x}u)", x),
             CsValue::U16(x) => write!(f, "static_cast<uint16_t>(0x{:x}u)", x),
@@ -1826,6 +1807,25 @@ impl fmt::Display for CsValue {
                 // CordlMetadata is available to take as a parameter.
                 unreachable!("{self:?} is not a valid field/parameter default value")
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn char_literals() {
+        for (unit, literal) in [
+            (0x61, "u'a'"),
+            (0x0a, r"u'\n'"),
+            (0x27, r"u'\''"),
+            (0xb0, r"u'\u{b0}'"),
+            (0xd800, r"u'\xd800'"),
+            (0xdfff, r"u'\xdfff'"),
+        ] {
+            assert_eq!(CsValue::Char(unit).to_string(), literal);
         }
     }
 }

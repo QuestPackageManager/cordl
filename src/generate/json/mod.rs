@@ -1,11 +1,11 @@
 use std::{
-    collections::HashMap,
     fs::{self, File},
     io::BufWriter,
     path::{Path, PathBuf},
 };
 
 use itertools::Itertools;
+use json_data::JsonTypeTag;
 use json_gen::{JsonTable, JsonType, make_type};
 
 use super::{
@@ -27,27 +27,12 @@ pub fn make_json(
     file: &Path,
     format: bool,
 ) -> Result<()> {
-    // we could use a map here but sorting
-    // wouldn't be guaranteed
-    // we want sorting so diffs are more readable
-    let json_objects: HashMap<usize, JsonType> = collection
-        .get()
-        .values()
-        .flat_map(|c| c.get_types().values())
-        // skip compiler generated types
-        .filter(|t| is_real_declaring_type(t, metadata))
-        .enumerate()
-        .map(|(i, td)| (i, make_type(td, metadata, collection)))
-        .sorted_by(|a, b| a.1.full_name.cmp(&b.1.full_name))
-        .collect();
+    // sorted, so that the ids are the same on every run and diffs are readable
+    let types: Vec<JsonType> = sorted_types(metadata, collection).collect();
 
     let table = JsonTable {
-        types_table: json_objects
-            .iter()
-            .sorted_by(|a, b| a.0.cmp(b.0))
-            .map(|t| t.1.tag.clone())
-            .collect(),
-        types: json_objects,
+        types_table: types.iter().map(|t| t.tag.clone()).collect(),
+        types: types.into_iter().enumerate().collect(),
     };
 
     let file = File::create(file)?;
@@ -66,26 +51,20 @@ pub fn make_json_folder(
     collection: &TypeContextCollection,
     folder: &Path,
 ) -> Result<()> {
-    // we could use a map here but sorting
-    // wouldn't be guaranteed
-    // we want sorting so diffs are more readable
-    collection
-        .get()
-        .values()
-        .flat_map(|c| c.get_types().values())
-        // skip compiler generated types
-        .filter(|t| is_real_declaring_type(t, metadata))
-        .map(|td| make_type(td, metadata, collection))
-        .sorted_by(|a, b| a.full_name.cmp(&b.full_name))
+    sorted_types(metadata, collection)
         .try_for_each(|t| -> Result<()> {
             let mut namespace = t.namespace.clone();
-            let name = t.name.clone();
+            let name = match t.tag {
+                JsonTypeTag::TypeDefinition(_) => t.name.clone(),
+                // has the same name as its definition
+                JsonTypeTag::GenericInstantiation { inst, .. } => format!("{}.{inst}", t.name),
+            };
 
             if namespace.is_empty() {
                 namespace = "GlobalNamespace".to_string();
             }
 
-            let file: PathBuf = folder.join(namespace).join(name).with_extension("json");
+            let file: PathBuf = folder.join(namespace).join(format!("{name}.json"));
 
             fs::create_dir_all(file.parent().unwrap())?;
 
@@ -98,6 +77,22 @@ pub fn make_json_folder(
         })?;
 
     Ok(())
+}
+
+/// The types that aren't nested, sorted by name
+fn sorted_types(
+    metadata: &CordlMetadata,
+    collection: &TypeContextCollection,
+) -> impl Iterator<Item = JsonType> {
+    collection
+        .get()
+        .values()
+        .flat_map(|c| c.get_types().values())
+        // skip compiler generated types
+        .filter(|t| is_real_declaring_type(t, metadata))
+        .map(|td| make_type(td, metadata, collection))
+        // the instantiations of a generic type have the same name
+        .sorted_by(|a, b| (&a.full_name, &a.tag).cmp(&(&b.full_name, &b.tag)))
 }
 
 ///

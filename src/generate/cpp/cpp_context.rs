@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 use std::io::{BufWriter, Write};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     fs::{File, create_dir_all, remove_file},
     path::PathBuf,
 };
@@ -13,7 +13,6 @@ use log::trace;
 use pathdiff::diff_paths;
 
 use crate::generate::context::TypeContext;
-use crate::generate::cpp::config::STATIC_CONFIG;
 use crate::generate::cpp::cpp_members::{CppForwardDeclare, CppInclude};
 use crate::generate::cpp::cpp_type::CORDL_NO_INCLUDE_IMPL_DEFINE;
 
@@ -24,8 +23,6 @@ use crate::generate::writer::{Writable, Writer};
 use crate::helpers::sorting::DependencyGraph;
 
 use super::config::CppGenerationConfig;
-use super::cpp_members::CppUsingAlias;
-use super::cpp_name_resolver::{IL2CPP_OBJECT_TYPE, VALUE_WRAPPER_TYPE};
 use super::cpp_type::CppType;
 
 // Holds the contextual information for creating a C++ file
@@ -41,8 +38,6 @@ pub struct CppContext {
     // Types to write, typedef
     pub typedef_types: HashMap<CsTypeTag, CppType>,
 
-    // Namespace -> alias
-    pub typealias_types: HashSet<(String, CppUsingAlias)>,
 }
 
 /// `CppContext` provides methods to manage and generate C++ type definitions and implementations
@@ -129,7 +124,6 @@ impl CppContext {
                 .join(format!("{path}zzzz__{path_name}_impl.hpp")),
             fundamental_path: config.header_path.join(format!("{path}{path_name}.hpp")),
             typedef_types: Default::default(),
-            typealias_types: Default::default(),
         };
 
         for (tag, ty) in &context.typedef_types {
@@ -147,31 +141,9 @@ impl CppContext {
                     .map(|attr| attr.to_comment_string(metadata)),
             );
 
-            if metadata.blacklisted_types.contains(&tdi) {
-                let result = match t.is_value_type() {
-                    true => format!(
-                        "{VALUE_WRAPPER_TYPE}<\"{}\", \"{}\", {:x}>",
-                        ty.cs_name_components
-                            .namespace
-                            .as_deref()
-                            .unwrap_or_default(),
-                        ty.cs_name_components.declaring_name(),
-                        ty.size_info.as_ref().unwrap().instance_size
-                    ),
-                    false => IL2CPP_OBJECT_TYPE.to_string(),
-                };
-
-                if !t.is_value_type() {
-                    x.typealias_types.insert((
-                        cpp_ty.cpp_namespace(),
-                        CppUsingAlias {
-                            alias: cpp_ty.name().to_string(),
-                            result,
-                            template: Default::default(),
-                        },
-                    ));
-                    continue;
-                }
+            // a blacklisted class is written as Il2CppObject, so it doesn't have a type
+            if metadata.blacklisted_types.contains(&tdi) && !t.is_value_type() {
+                continue;
             }
 
             x.typedef_types.insert(*tag, cpp_ty);
@@ -251,7 +223,7 @@ impl CppContext {
         // this is so confusing but basically gets the relative folder
         // navigation for `_config.hpp`
         let dest_path = diff_paths(
-            &STATIC_CONFIG.dst_header_internals_file,
+            &config.dst_header_internals_file,
             self.typedef_path.parent().unwrap(),
         )
         .unwrap();
@@ -331,23 +303,13 @@ impl CppContext {
             }
         }
 
-        // types that don't depend on anyone
-        // we take these because they get undeterministically sorted
-        // and can be first anyways
-        let mut undepended_cpp_types = vec![];
-
         // currently sorted from root to dependencies
         // aka least depended to most depended
-        let mut typedef_root_types_sorted = ts
+        let typedef_root_types_sorted = ts
             .topological_sort()
             .into_iter()
             .filter_map(|t| self.typedef_types.get(t))
             .collect_vec();
-
-        // add the items with no dependencies at the tail
-        // when reversed these will be first and can be allowed to be first
-        typedef_root_types_sorted.append(&mut undepended_cpp_types);
-        // typedef_root_types_sorted.reverse();
 
         // Write includes for typedef
         typedef_types
@@ -373,7 +335,7 @@ impl CppContext {
         )?;
 
         // anonymous namespace
-        if STATIC_CONFIG.use_anonymous_namespace {
+        if config.use_anonymous_namespace {
             writeln!(typedef_writer, "CORDL_MODULE_EXPORT_STRUCT namespace {{")?;
             writeln!(typeimpl_writer, "CORDL_MODULE_EXPORT_STRUCT namespace {{")?;
         }
@@ -458,7 +420,7 @@ impl CppContext {
         }
 
         // end anonymous namespace
-        if STATIC_CONFIG.use_anonymous_namespace {
+        if config.use_anonymous_namespace {
             writeln!(typedef_writer, "}} // end anonymous namespace")?;
             writeln!(typeimpl_writer, "}} // end anonymous namespace")?;
         }

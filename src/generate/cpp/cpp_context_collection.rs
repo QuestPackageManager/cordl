@@ -2,23 +2,22 @@ use std::{
     collections::{HashMap, HashSet},
     fs::File,
     io::Write,
-    path::{Path, PathBuf},
 };
 
-use color_eyre::eyre::bail;
 use itertools::Itertools;
 use log::{info, trace};
 use pathdiff::diff_paths;
 
 use crate::generate::{
-    cpp::{config::STATIC_CONFIG, cpp_members::CppTemplate}, cs_context_collection::TypeContextCollection, cs_type::CsType, cs_type_tag::CsTypeTag, metadata::CordlMetadata,
+    cs_context_collection::TypeContextCollection, cs_type::CsType, cs_type_tag::CsTypeTag,
+    metadata::CordlMetadata,
 };
 
 unsafe impl Send for CsTypeTag {}
 unsafe impl Send for CppContext {}
 
 use super::{
-    config::CppGenerationConfig, cpp_context::CppContext, cpp_members::CppInclude,
+    config::CppGenerationConfig, cpp_context::CppContext,
     cpp_name_resolver::CppNameResolver, cpp_type::CppType,
 };
 
@@ -29,7 +28,6 @@ pub struct CppContextCollection {
     pub alias_context: HashMap<CsTypeTag, CsTypeTag>,
     filled_types: HashSet<CsTypeTag>,
     filling_types: HashSet<CsTypeTag>,
-    borrowing_types: HashSet<CsTypeTag>,
 }
 
 impl CppContextCollection {
@@ -59,13 +57,6 @@ impl CppContextCollection {
         // `CppTemplate::make_constrained` in `cpp_type.rs`) don't have this problem: those are
         // only checked where the method is actually called, by which point full includes are in
         // scope.
-        // info!("Filling generic constraints in CppContextCollection");
-        // for context in collection.all_contexts.values() {
-        //     for (tag, cs_type) in &context.typedef_types {
-        //         cpp_collection.fill_generic_constraints(*tag, cs_type, metadata);
-        //     }
-        // }
-
         info!("Filling typedefs in CppContextCollection");
         for (_, context) in collection.all_contexts {
             for (tag, cs_type) in context.typedef_types {
@@ -74,45 +65,6 @@ impl CppContextCollection {
         }
 
         cpp_collection
-    }
-
-    /// Rewrites a type's template with the constraints of its C# generic parameters
-    fn fill_generic_constraints(
-        &mut self,
-        type_tag: CsTypeTag,
-        cs_type: &CsType,
-        metadata: &CordlMetadata,
-    ) {
-        let Some(generic_container) = cs_type.generic_container.as_ref() else {
-            return;
-        };
-
-        let context_tag = self.get_context_root_tag(type_tag);
-
-        // Move ownership to local, the name resolver borrows the whole collection
-        let Some(context) = self.all_contexts.get_mut(&context_tag) else {
-            return;
-        };
-        // Blacklisted types live in typealias_types instead and have no template to constrain
-        let Some((_, mut cpp_type)) = context.typedef_types.remove_entry(&type_tag) else {
-            return;
-        };
-
-        let name_resolver = CppNameResolver {
-            cordl_metadata: metadata,
-            collection: self,
-        };
-        cpp_type.cpp_template = Some(CppTemplate::make_constrained(
-            generic_container,
-            &mut cpp_type,
-            &name_resolver,
-        ));
-
-        // Move ownership back up
-        self.all_contexts
-            .get_mut(&context_tag)
-            .expect("No cpp context")
-            .insert_cpp_type(cpp_type);
     }
 
     fn do_fill_cpp_type(
@@ -137,6 +89,7 @@ impl CppContextCollection {
         let name_resolver = CppNameResolver {
             cordl_metadata: metadata,
             collection: self,
+            config,
         };
 
         cpp_type.fill(cs_type, &name_resolver, config);
@@ -156,10 +109,6 @@ impl CppContextCollection {
 
         if self.filled_types.contains(&type_tag) {
             return;
-        }
-
-        if self.borrowing_types.contains(&context_tag) {
-            panic!("Borrowing context {context_tag:?}");
         }
 
         // Move ownership to local
@@ -202,47 +151,12 @@ impl CppContextCollection {
             .and_then(|c| c.get_types_mut().get_mut(&ty))
     }
 
-    pub fn borrow_cpp_type<F>(&mut self, ty: CsTypeTag, func: F)
-    where
-        F: Fn(&mut Self, CppType) -> CppType,
-    {
-        let context_ty = self.get_context_root_tag(ty);
-        if self.borrowing_types.contains(&context_ty) {
-            panic!("Already borrowing this context!");
-        }
-
-        let context = self.all_contexts.get_mut(&context_ty).unwrap();
-
-        // TODO: Needed?
-        // self.borrowing_types.insert(context_ty);
-
-        // search in root
-        // clone to avoid failing il2cpp_name
-        let Some(declaring_cpp_type) = context.typedef_types.get(&ty).cloned() else {
-            panic!("No type {context_ty:#?} found!")
-        };
-        let _old_tag = declaring_cpp_type.self_tag;
-        let new_cpp_ty = func(self, declaring_cpp_type);
-
-        let context = self.all_contexts.get_mut(&context_ty).unwrap();
-
-        context.insert_cpp_type(new_cpp_ty);
-
-        self.borrowing_types.remove(&context_ty);
-    }
-
     pub fn get_context(&self, type_tag: CsTypeTag) -> Option<&CppContext> {
         let context_tag = self.get_context_root_tag(type_tag);
-        if self.borrowing_types.contains(&context_tag) {
-            panic!("Borrowing this context! {context_tag:?}");
-        }
         self.all_contexts.get(&context_tag)
     }
     pub fn get_context_mut(&mut self, type_tag: CsTypeTag) -> Option<&mut CppContext> {
         let context_tag = self.get_context_root_tag(type_tag);
-        if self.borrowing_types.contains(&context_tag) {
-            panic!("Borrowing this context! {context_tag:?}");
-        }
         self.all_contexts
             .get_mut(&self.get_context_root_tag(context_tag))
     }
@@ -264,28 +178,25 @@ impl CppContextCollection {
 
     pub fn write_all(&self, config: &CppGenerationConfig) -> color_eyre::Result<()> {
         let amount = self.all_contexts.len() as f64;
-        self.all_contexts
-            .iter()
-            .enumerate()
-            .try_for_each(|(i, (_, c))| {
-                trace!(
-                    "Writing {:.4}% ({}/{}) {}",
-                    (i as f64 / amount * 100.0),
-                    i,
-                    amount,
-                    c.fundamental_path.display(),
-                );
-                c.write(config)
-            })
+        self.all_contexts.values().enumerate().try_for_each(|(i, c)| {
+            trace!(
+                "Writing {:.4}% ({}/{}) {}",
+                (i as f64 / amount * 100.0),
+                i,
+                amount,
+                c.fundamental_path.display(),
+            );
+            c.write(config)
+        })
     }
 
-    pub fn write_namespace_headers(&self) -> color_eyre::Result<()> {
+    pub fn write_namespace_headers(&self, config: &CppGenerationConfig) -> color_eyre::Result<()> {
         self.all_contexts
             .iter()
             .into_group_map_by(|(_, c)| c.fundamental_path.parent())
             .into_iter()
             .try_for_each(|(dir, contexts)| -> color_eyre::Result<()> {
-                let namespace = if dir.unwrap() == STATIC_CONFIG.header_path {
+                let namespace = if dir.unwrap() == config.header_path {
                     "GlobalNamespace"
                 } else {
                     dir.unwrap().file_name().unwrap().to_str().unwrap()
@@ -307,7 +218,7 @@ impl CppContextCollection {
                     // add includes
                     .map(|(_, c)| {
                         let stripped_path =
-                            diff_paths(&c.fundamental_path, &STATIC_CONFIG.header_path).unwrap();
+                            diff_paths(&c.fundamental_path, &config.header_path).unwrap();
 
                         let stripped_path_friendly = if cfg!(windows) {
                             stripped_path.to_string_lossy().replace('\\', "/")
@@ -351,77 +262,6 @@ impl CppContextCollection {
 
                 Ok(())
             })?;
-        Ok(())
-    }
-
-    pub(crate) fn cyclic_include_check(&self) -> color_eyre::Result<()> {
-        info!("Checking for cyclic includes");
-
-        fn get_headers(context: &CppContext) -> HashSet<&CppInclude> {
-            let headers: HashSet<&CppInclude> = context
-                .get_types()
-                .values()
-                .flat_map(|t| &t.requirements.required_def_includes)
-                .collect();
-            headers
-        }
-
-        fn check_includes(
-            collection: &HashMap<CsTypeTag, CppContext>,
-            typedef_path: &Path,
-            context_headers: HashSet<&CppInclude>,
-            visited: &HashSet<PathBuf>,
-        ) -> bool {
-            for header in context_headers {
-                if visited.contains(&header.include) {
-                    return true;
-                }
-
-                // find a context from the header
-                let Some(next_context) = collection
-                    .values()
-                    .find(|next_context| next_context.typedef_path.ends_with(&header.include))
-                else {
-                    println!("No context found for include: {:?}", header.include);
-                    continue;
-                };
-
-                let mut visited_copy = visited.clone();
-                visited_copy.insert(header.include.clone());
-
-                if check_includes(
-                    collection,
-                    &next_context.typedef_path,
-                    get_headers(next_context),
-                    &visited_copy,
-                ) {
-                    println!(
-                        "Context {} includes -> {}",
-                        typedef_path.display(),
-                        next_context.typedef_path.display()
-                    );
-                    return true;
-                }
-
-                return false;
-            }
-
-            false
-        }
-
-        self.all_contexts
-            .values()
-            .map(|c| (&c.typedef_path, get_headers(c)))
-            .try_for_each(|(path, headers)| {
-                let mut visited = HashSet::new();
-                visited.insert(path.clone());
-
-                if check_includes(&self.all_contexts, path, headers, &visited) {
-                    bail!("Cyclic include detected in context: {:?}", path);
-                }
-                Ok(())
-            })?;
-
         Ok(())
     }
 }

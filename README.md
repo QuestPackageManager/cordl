@@ -28,7 +28,7 @@ Find the `global-metadata.dat` and `libil2cpp.so` in your IL2CPP binary and run:
 cargo run --features il2cpp_v39 -- --metadata ./global-metadata.dat --libil2cpp ./libil2cpp.so cpp
 ```
 
-Change `cpp` to the target generation of your choosing. Use the `json` target if you wish to use it for other means.
+Change `cpp` to the target generation of your choosing. Use the `single-json` or `multi-json` target if you wish to use it for other means.
 
 ### Tests
 The tests run cordl on small Unity projects built for Android, Linux and Windows. They are in submodules, about 420 MB in total:
@@ -44,6 +44,10 @@ To add a Unity version, add it to `UNITY_VERSIONS` in `tests/common/mod.rs`.
 ### C++ headers
 
 Define `CORDL_CHECKS` when compiling to enable the static asserts that check type sizes and field offsets. They are off by default.
+
+Calling an instance method on a null pointer throws a `NullException`, unless `NO_RUNTIME_INSTANCE_METHOD_NULL_CHECKS` is defined. Compile with `-fno-delete-null-pointer-checks` to rely on that: C++ assumes that `this` is never null, so clang removes these checks from optimized builds otherwise.
+
+Pass `--write-barriers` to cordl to make the field setters tell the garbage collector about the references they write, which an incremental collector needs. It's off by default. It only covers assigning to a field (`object->field = value`): writing through a reference to the field, such as `object->field.x = value`, doesn't use a barrier, and neither do the setters of structs.
 
 ### Rust bindings
 
@@ -61,6 +65,12 @@ Generation replaces `codegen-rs/src`, `Cargo.toml` and `rust-toolchain.toml`. Th
 Only the files of the enabled types are compiled. Each namespace module and each type's file has a `ns_` feature, such as `ns_UnityEngine+UI` or `ns_HMUI+AnimatedSwitchView`, which gates its `mod` line. A type's feature turns on the `ns_` feature of its file, which turns on its namespace's. Each type is one `cordl_type!` call, which lists its fields, methods and other facts and expands to the struct, its trait impls and its methods. The macro is documented in `src/__cordl/dsl.rs`. cordl copies `src/__cordl/` from `cordl_internals_rs/glue/`. Debug builds use helpers tuned for compile time and release builds use ones that inline the cached fast path. The `release_glue` feature makes debug builds use the release helpers.
 
 The optional `traits` feature gives every interface and abstract class a trait of its overridable methods, named `<Type>_Methods`: the abstract ones are required of whoever implements it, and an ordinary virtual has a default body. The bindings never implement these traits; they are the contract for implementing the C# type elsewhere, such as in [merge-rs](https://github.com/Fernthedev/Merge), where a missing override is a compile error.
+
+The optional `enum_names` feature gives enums `values()`, which iterates over every value, `name()`, `from_name()` and `from_value()`. It also implements `Display` and `FromStr`. The names are the C# ones. Enums nested in generic types, and ones without constants, don't get these.
+
+The fields of a struct with an explicit layout can overlap, so they are functions: `color.r()` and `color.set_r(255)`. The getter is `unsafe` if the bytes may not be a valid value of the field's type.
+
+A constant of an enum type is a number if no variant has its value, such as a combination of flags.
 
 Classes that inherit from `UnityEngine.Object` implement `libil2cpp::UnityObject`. Using a destroyed one through a `Gc` throws a `NullReferenceException`; `GcTracked::is_awake` checks for that first.
 

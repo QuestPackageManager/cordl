@@ -10,7 +10,11 @@ pub struct RustType {
     pub kind: Kind,
     pub implements: Vec<RustTy>,
     pub fields: Vec<RustField>,
+    /// For the fields of a struct with an explicit layout, instead of `fields`.
+    pub accessors: Vec<RustAccessor>,
     pub consts: Vec<RustConst>,
+    /// The constants of an enum with the same value as an earlier one.
+    pub aliases: Vec<RustAlias>,
     pub nested_types: Vec<RustNestedType>,
     pub methods: Vec<RustMethod>,
     /// The features that the definition of the type needs.
@@ -66,11 +70,34 @@ pub struct RustField {
     pub ty: RustTy,
 }
 
+/// Two functions that copy a field out of a struct and into it.
+pub struct RustAccessor {
+    pub getter: String,
+    pub setter: String,
+    pub ty: RustTy,
+    pub offset: u32,
+    /// Whether the getter is safe. It isn't if another field can leave a value
+    /// there that the type doesn't allow, such as a `bool` of 2. In `build`,
+    /// that is all it depends on. `layout::complete` also checks that zero is
+    /// valid, which the struct has by default.
+    pub is_safe: bool,
+}
+
+#[derive(Clone)]
 pub struct RustConst {
     pub name: String,
-    pub ty: String,
-    /// A Rust expression.
+    pub cs_name: String,
+    pub ty: RustTy,
+    /// A Rust expression. `build` gives a constant of an enum type the number,
+    /// which `layout::complete` turns into the variant.
     pub value: String,
+}
+
+/// Another name for the variant `target` of an enum.
+pub struct RustAlias {
+    pub name: String,
+    pub cs_name: String,
+    pub target: String,
 }
 
 /// An alias in a type to one nested in it.

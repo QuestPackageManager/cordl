@@ -40,12 +40,34 @@ namespace cordl_internals {
     #else
         #define CORDL_FIELD_NULL_CHECK(inst)
     #endif
-
-    template<typename T>
-    requires(std::is_pointer_v<T>)
-    constexpr inline void* convert(T&& inst) { return static_cast<void*>(const_cast<void*>(static_cast<const void*>(inst))); }
-
-    template<::i2c::type_check::wrapper_type T>
-    constexpr inline void* convert(T&& inst) { return inst.convert(); }
 }
 }
+
+namespace {
+namespace cordl_internals {
+    /// @brief Names a C# array that isn't a `T[]`, such as `T[,]`, to find methods that take one.
+    /// The bindings pass these arrays as a System::Object*, which finds a different method or none.
+    template<typename T, uint32_t rank>
+    struct RankedArray;
+}
+}
+
+template<typename T, uint32_t rank>
+struct CORDL_HIDDEN ::i2c::type_check::no_arg_class<::cordl_internals::RankedArray<T, rank>> {
+    static inline Il2CppClass* get() {
+        static Il2CppClass* klass = nullptr;
+        if (!klass) {
+            ::i2c::functions::initialize();
+            auto* element_class = no_arg_class<T>::get();
+            if (!element_class) return nullptr;
+            // bounded, since a T[*] is a different class than a T[], and il2cpp ignores it for the other ranks
+            klass = ::i2c::functions::bounded_array_class_get(element_class, rank, true);
+        }
+        return klass;
+    }
+};
+
+template<typename T, uint32_t rank>
+struct CORDL_HIDDEN ::i2c::type_markers::ref_type_trait<::cordl_internals::RankedArray<T, rank>> {
+    static constexpr bool value = true;
+};

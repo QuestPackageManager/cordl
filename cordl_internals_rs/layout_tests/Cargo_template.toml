@@ -7,6 +7,10 @@ publish = false
 [dependencies]
 # Only the definitions of the tested types.
 bs_cordl = { path = "..", features = [
+    "enum_names",
+    "derive_Debug",
+    "derive_Default",
+    "derive_PartialEq",
 #features
 ] }
 # With the features `bs_cordl` picks.

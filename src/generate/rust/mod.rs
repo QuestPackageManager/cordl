@@ -39,13 +39,10 @@ pub fn run_rust(
 
     info!("Building the Rust types");
     let contexts = cs_types.get().iter().sorted_by_key(|(tag, _)| **tag);
-    // Assemblies can repeat the name of a type, but Rust has one module at
-    // that path. Use the first in metadata order.
-    let unique_contexts = contexts
-        .map(|(tag, context)| (module_path(*tag, metadata), context))
-        .unique_by(|(module, _)| module.clone());
-    let mut modules: krate::Modules = unique_contexts
-        .map(|(module, context)| Ok((module, build_types(context, &names, metadata)?)))
+    let mut modules: krate::Modules = contexts
+        .map(|(tag, context)| {
+            Ok((module_path(*tag, metadata), build_types(context, &names, metadata)?))
+        })
         .collect::<Result<_>>()?;
     layout::complete(&mut modules, metadata.is_msvc);
 

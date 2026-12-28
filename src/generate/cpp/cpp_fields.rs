@@ -1,5 +1,4 @@
 use crate::data::type_resolver::{ResolvedTypeData, TypeUsage};
-use crate::generate::cpp::config::STATIC_CONFIG;
 use crate::generate::cpp::cpp_type::CORDL_ACCESSOR_FIELD_PREFIX;
 
 use crate::generate::cs_members::CsField;
@@ -14,14 +13,14 @@ use log::warn;
 
 use std::sync::Arc;
 
-use brocolib::runtime_metadata::Il2CppTypeEnum;
+use brocolib::runtime_metadata::{Il2CppType, Il2CppTypeEnum, TypeData};
 
 use brocolib::global_metadata::TypeDefinitionIndex;
 
 use super::config::CppGenerationConfig;
 use super::cpp_members::{
     CppFieldDecl, CppFieldImpl, CppInclude, CppNestedStruct, CppNestedUnion, CppNonMember,
-    CppStaticAssert, CppTemplate, WritableDebug,
+    CppStaticAssert, WritableDebug,
 };
 use super::cpp_members::{
     CppLine, CppMember, CppMethodDecl, CppMethodImpl, CppParam, CppPropertyDecl,
@@ -239,7 +238,7 @@ pub(crate) fn handle_const_fields(
                 let field_decl = CppFieldDecl {
                     instance: false,
                     const_expr: true,
-                    readonly: field_info.readonly,
+                    readonly: field_info.is_const,
 
                     brief_comment: Some(format!(
                         "Field {f_name} offset 0x{f_offset:x} size 0x{f_size:x}"
@@ -256,7 +255,7 @@ pub(crate) fn handle_const_fields(
                 // other type
                 let field_decl = CppFieldDecl {
                     instance: false,
-                    readonly: field_info.readonly,
+                    readonly: field_info.is_const,
                     value: None,
                     const_expr: false,
                     brief_comment: Some(format!("Field {f_name} value: {def_value:?}")),
@@ -288,7 +287,7 @@ pub(crate) fn handle_const_fields(
 
                         cpp_type.requirements.add_impl_include(
                             field_cpp_type,
-                            CppInclude::new_context_typeimpl(field_cpp_context),
+                            CppInclude::new_context_typeimpl(field_cpp_context, config),
                         );
                     }
                 }
@@ -411,6 +410,28 @@ pub(crate) fn fixup_backing_field(fieldname: &str) -> String {
     format!("{CORDL_ACCESSOR_FIELD_PREFIX}{fieldname}")
 }
 
+/// Adds a property for an instance field, with a getter and a setter that access its backing field
+fn add_field_accessors(
+    cpp_type: &mut CppType,
+    field: &CsField,
+    name_resolver: &CppNameResolver,
+    config: &CppGenerationConfig,
+) {
+    let cpp_field_decl = make_cpp_field_decl(cpp_type, field, name_resolver, config);
+
+    let prop = prop_decl_from_fieldinfo(name_resolver.cordl_metadata, field, &cpp_field_decl);
+    let (accessor_decls, accessor_impls) =
+        prop_methods_from_fieldinfo(field, cpp_type, name_resolver, config);
+
+    cpp_type.declarations.push(CppMember::Property(prop).into());
+    cpp_type
+        .declarations
+        .extend(accessor_decls.into_iter().map(|m| Arc::new(CppMember::MethodDecl(m))));
+    cpp_type
+        .implementations
+        .extend(accessor_impls.into_iter().map(|m| Arc::new(CppMember::MethodImpl(m))));
+}
+
 pub(crate) fn handle_valuetype_fields(
     cpp_type: &mut CppType,
     fields: &[CsField],
@@ -430,31 +451,7 @@ pub(crate) fn handle_valuetype_fields(
     // instance fields for explicit layout value types are special
     if t.is_explicit_layout() {
         for field_info in fields.iter().filter(|f| f.instance) {
-            // don't get a template that has no names
-            let template = cpp_type
-                .cpp_template
-                .clone()
-                .filter(|t| !t.names.is_empty());
-
-            let cpp_field_decl = make_cpp_field_decl(cpp_type, field_info, name_resolver, config);
-
-            let prop = prop_decl_from_fieldinfo(metadata, field_info, &cpp_field_decl);
-            let (accessor_decls, accessor_impls) =
-                prop_methods_from_fieldinfo(field_info, template, cpp_type, name_resolver, config);
-
-            cpp_type.declarations.push(CppMember::Property(prop).into());
-
-            accessor_decls.into_iter().for_each(|method| {
-                cpp_type
-                    .declarations
-                    .push(CppMember::MethodDecl(method).into());
-            });
-
-            accessor_impls.into_iter().for_each(|method| {
-                cpp_type
-                    .implementations
-                    .push(CppMember::MethodImpl(method).into());
-            });
+            add_field_accessors(cpp_type, field_info, name_resolver, config);
         }
 
         let backing_fields = fields
@@ -514,11 +511,38 @@ fn method_names_from_fieldinfo(f_cpp_name: &str) -> (String, String) {
     (getter_name, setter_name)
 }
 
+/// Whether a field of this type can be or have a reference to an object. Structs are checked by
+/// `setInstanceField`, as il2cpp knows if they do.
+fn may_hold_references(ty: &Il2CppType, metadata: &CordlMetadata) -> bool {
+    match ty.ty {
+        Il2CppTypeEnum::Boolean
+        | Il2CppTypeEnum::Char
+        | Il2CppTypeEnum::I1
+        | Il2CppTypeEnum::U1
+        | Il2CppTypeEnum::I2
+        | Il2CppTypeEnum::U2
+        | Il2CppTypeEnum::I4
+        | Il2CppTypeEnum::U4
+        | Il2CppTypeEnum::I8
+        | Il2CppTypeEnum::U8
+        | Il2CppTypeEnum::R4
+        | Il2CppTypeEnum::R8
+        | Il2CppTypeEnum::I
+        | Il2CppTypeEnum::U
+        | Il2CppTypeEnum::Ptr => false,
+        Il2CppTypeEnum::Valuetype => match ty.data {
+            TypeData::TypeDefinitionIndex(tdi) => {
+                !tdi.get_type_definition(metadata.metadata).is_enum_type()
+            }
+            _ => true,
+        },
+        _ => true,
+    }
+}
+
 pub(crate) fn prop_methods_from_fieldinfo(
     field: &CsField,
-    field_template: Option<CppTemplate>,
     cpp_type: &mut CppType,
-
     name_resolver: &CppNameResolver,
     config: &CppGenerationConfig,
 ) -> (Vec<CppMethodDecl>, Vec<CppMethodImpl>) {
@@ -562,24 +586,14 @@ pub(crate) fn prop_methods_from_fieldinfo(
 
     let getter_call = format!("return {field_access};");
     let setter_var_name = "value";
-    // if the declaring type is a value type, we should not use wbarrier
-    let wbarrier_setter = !f_type.valuetype && declaring_is_ref && STATIC_CONFIG.use_wbarrier;
-    let setter_call = match wbarrier_setter {
-        // setter for generic type
-        true if field_template.as_ref().is_some_and(|s| !s.names.is_empty()) => {
-            format!(
-                "::cordl_internals::setInstanceField(this, &{field_access}, {setter_var_name});"
-            )
-        }
-        // ref type field write on a ref type
-        true => {
-            format!(
-                "::i2c::functions::gc_wbarrier_set_field(this, static_cast<void**>(static_cast<void*>(&{field_access})), cordl_internals::convert(std::forward<decltype({setter_var_name})>({setter_var_name})));"
-            )
-        }
-        false => {
-            format!("{field_access} = {setter_var_name};")
-        }
+    // the setter of a struct can't tell whether the struct is inside of an object, so it can't use a barrier
+    let use_write_barrier =
+        config.write_barriers && declaring_is_ref && may_hold_references(f_type, metadata);
+    let setter_call = match use_write_barrier {
+        true => format!(
+            "::cordl_internals::setInstanceField(this, &{field_access}, {setter_var_name});"
+        ),
+        false => format!("{field_access} = {setter_var_name};"),
     };
 
     let getter_decl = CppMethodDecl {
@@ -634,7 +648,7 @@ pub(crate) fn prop_methods_from_fieldinfo(
         brief: None,
         body: None,      //TODO:
         is_const: false, // TODO: readonly fields?
-        is_constexpr: (!f_type.is_static() || f_type.is_constant()) && !wbarrier_setter,
+        is_constexpr: (!f_type.is_static() || f_type.is_constant()) && !use_write_barrier,
         is_inline: true,
         is_virtual: false,
         is_implicit_operator: false,
@@ -730,34 +744,7 @@ pub(crate) fn handle_referencetype_fields(
     }
 
     for field_info in fields.iter().filter(|f| f.instance) {
-        // don't get a template that has no names
-        let template = cpp_type
-            .cpp_template
-            .clone()
-            .and_then(|t| match t.names.is_empty() {
-                true => None,
-                false => Some(t),
-            });
-
-        let cpp_field_decl = make_cpp_field_decl(cpp_type, field_info, name_resolver, config);
-
-        let prop = prop_decl_from_fieldinfo(metadata, field_info, &cpp_field_decl);
-        let (accessor_decls, accessor_impls) =
-            prop_methods_from_fieldinfo(field_info, template, cpp_type, name_resolver, config);
-
-        cpp_type.declarations.push(CppMember::Property(prop).into());
-
-        accessor_decls.into_iter().for_each(|method| {
-            cpp_type
-                .declarations
-                .push(CppMember::MethodDecl(method).into());
-        });
-
-        accessor_impls.into_iter().for_each(|method| {
-            cpp_type
-                .implementations
-                .push(CppMember::MethodImpl(method).into());
-        });
+        add_field_accessors(cpp_type, field_info, name_resolver, config);
     }
 
     let backing_fields = fields
@@ -909,7 +896,7 @@ pub fn make_cpp_field_decl(
         field_ty: field_resolved_ty,
         offset: field.offset,
         instance: field.instance,
-        readonly: field.readonly,
+        readonly: field.is_const,
         const_expr: field.is_const,
         value: field.value.as_ref().map(|v| v.to_string()),
         brief_comment: field.brief_comment.clone(),

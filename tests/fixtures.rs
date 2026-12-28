@@ -70,8 +70,12 @@ fn cpp() {
 fn json() {
     check_all(|fixture| {
         let output = generate(fixture, "single-json")?;
-        assert!(output.join("cordl.json").exists());
-        Ok(())
+        let json = fs::read(output.join("cordl.json")).unwrap();
+        let output = generate(fixture, "single-json")?;
+        match fs::read(output.join("cordl.json")).unwrap() == json {
+            true => Ok(()),
+            false => Err("The output isn't the same on every run".to_owned()),
+        }
     });
 }
 

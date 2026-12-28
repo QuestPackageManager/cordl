@@ -310,8 +310,8 @@ pub enum JsonValue {
     I32(i32),
     I64(i64),
 
-    F32(f32),
-    F64(f64),
+    F32(#[serde(with = "json_float")] f32),
+    F64(#[serde(with = "json_float")] f64),
 
     /// `typeof(...)`
     Type {
@@ -330,9 +330,64 @@ pub enum JsonValue {
     Null,
 }
 
+/// JSON numbers can't be infinite or NaN, so these are written as `"inf"`, `"-inf"` and `"NaN"`
+mod json_float {
+    use std::{fmt::Display, str::FromStr};
+
+    use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
+
+    #[derive(Serialize, Deserialize)]
+    #[serde(untagged)]
+    enum Float<T> {
+        Finite(T),
+        Other(String),
+    }
+
+    pub fn serialize<T, S>(value: &T, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        T: Copy + Display + Into<f64> + Serialize,
+        S: Serializer,
+    {
+        let float = match Into::<f64>::into(*value).is_finite() {
+            true => Float::Finite(*value),
+            false => Float::Other(value.to_string()),
+        };
+        float.serialize(serializer)
+    }
+
+    pub fn deserialize<'de, T, D>(deserializer: D) -> Result<T, D::Error>
+    where
+        T: Deserialize<'de> + FromStr<Err: Display>,
+        D: Deserializer<'de>,
+    {
+        match Float::deserialize(deserializer)? {
+            Float::Finite(value) => Ok(value),
+            Float::Other(text) => text.parse().map_err(Error::custom),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn floats_survive_json() {
+        for (value, json) in [
+            (JsonValue::F32(0.1), r#"{"F32":0.1}"#),
+            (JsonValue::F32(f32::INFINITY), r#"{"F32":"inf"}"#),
+            (JsonValue::F64(f64::NEG_INFINITY), r#"{"F64":"-inf"}"#),
+            (JsonValue::F64(0.1), r#"{"F64":0.1}"#),
+        ] {
+            assert_eq!(serde_json::to_string(&value).unwrap(), json);
+            assert_eq!(serde_json::from_str::<JsonValue>(json).unwrap(), value);
+        }
+
+        let nan = serde_json::to_string(&JsonValue::F32(f32::NAN)).unwrap();
+        assert_eq!(nan, r#"{"F32":"NaN"}"#);
+        let parsed = serde_json::from_str(&nan).unwrap();
+        assert!(matches!(parsed, JsonValue::F32(v) if v.is_nan()));
+    }
 
     #[test]
     fn vector_and_ranked_array_json_preserve_their_shape() {

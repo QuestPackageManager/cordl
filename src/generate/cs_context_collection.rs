@@ -231,6 +231,9 @@ impl TypeContextCollection {
 
         let type_data = CsTypeTag::TypeDefinitionIndex(method.declaring_type);
         let tdi = method.declaring_type;
+        if metadata.is_duplicate_type(tdi) {
+            return None;
+        }
         let context_root_tag = self.get_context_root_tag(type_data);
 
         if metadata.blacklisted_types.contains(&tdi) {
@@ -315,6 +318,9 @@ impl TypeContextCollection {
         // only make generic spatialization
         let type_data = CsTypeTag::TypeDefinitionIndex(method.declaring_type);
         let tdi = method.declaring_type;
+        if metadata.is_duplicate_type(tdi) {
+            return None;
+        }
 
         let ty_def = &metadata.metadata.global_metadata.type_definitions[method.declaring_type];
 
@@ -382,6 +388,9 @@ impl TypeContextCollection {
         // only make generic spatialization
         let type_data = CsTypeTag::TypeDefinitionIndex(method.declaring_type);
         let tdi = method.declaring_type;
+        if metadata.is_duplicate_type(tdi) {
+            return None;
+        }
 
         if metadata.blacklisted_types.contains(&tdi) {
             info!(

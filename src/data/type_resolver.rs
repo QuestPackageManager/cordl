@@ -289,8 +289,11 @@ impl TypeResolver<'_, '_> {
                         let generic_tag = CsTypeTag::from_type_data(to_resolve.data, metadata.metadata);
 
                         // depend on both tdi and generic instantiation
-                        declaring_cs_type.requirements.add_dependency_tag(tdi.into());
-                        declaring_cs_type.requirements.add_dependency_tag(generic_tag);
+                        for tag in [tdi.into(), generic_tag] {
+                            if let Some(tag) = metadata.deduplicated(tag) {
+                                declaring_cs_type.requirements.add_dependency_tag(tag);
+                            }
+                        }
                     }
 
                     let generic_resolved_args = new_generic_inst_types
@@ -373,15 +376,15 @@ impl TypeResolver<'_, '_> {
     ) -> ResolvedTypeData {
         let metadata = self.cordl_metadata;
         let ctx_collection = self.collection;
-        let typ_cpp_tag: CsTypeTag = typ_tag.into();
+        let Some(typ_cpp_tag) = metadata.deduplicated(typ_tag.into()) else {
+            return ResolvedTypeData::Blacklisted(typ_tag.into());
+        };
         // Self
         if typ_cpp_tag == declaring_cs_type.self_tag {
             return ResolvedTypeData::Type(typ_cpp_tag);
         }
 
-        if let TypeData::TypeDefinitionIndex(tdi) = to_resolve.data
-            && metadata.blacklisted_types.contains(&tdi)
-        {
+        if metadata.blacklisted_types.contains(&typ_cpp_tag.get_tdi()) {
             // blacklist if needed
 
             return ResolvedTypeData::Blacklisted(typ_cpp_tag);
@@ -394,7 +397,7 @@ impl TypeResolver<'_, '_> {
         }
 
         let to_incl_cpp_ty = ctx_collection
-            .get_cs_type(to_resolve.data.into())
+            .get_cs_type(typ_cpp_tag)
             .unwrap_or_else(|| panic!("Unable to get type to include {:?}", to_resolve.data));
 
         ResolvedTypeData::Type(to_incl_cpp_ty.self_tag)

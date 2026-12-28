@@ -23,6 +23,10 @@
 //!
 //! - The kinds are `class`, `interface` (no parent), `struct` (no parent) and
 //!   `enum Foo: i32 { A = 0i32, B = 1i32 }`.
+//!   An enum constant can end in `=> "name"`, its C# name if that is different.
+//!   After a `;` come other names for a variant, such as `C = B`. With the
+//!   crate's `enum_names` feature, an enum has `name`, `from_name`,
+//!   `from_value`, `values`, `Display` and `FromStr`.
 //! - `class Foo: Bar, contract = Foo_Methods { .. }` is one C# forbids
 //!   constructing. After the parent, `fields_at` and `parent_fields` and then
 //!   `contract`. An interface always has its own `contract = Foo_Methods`.
@@ -44,6 +48,11 @@
 //! - `struct Foo, packed = 4 { .. }` is a struct with `Pack = 4`.
 //! - `struct Foo, default = zeroed { .. }` is a struct that always has a
 //!   `Default`. It has padding, so it can't be written as a literal.
+//! - `accessors { safe fn r, set_r: u8 = 0x0; }`, after `fields`, is for the
+//!   fields of a struct with an explicit layout, which can overlap. `r()`
+//!   copies the field at that offset, and `set_r(value)` writes it. The getter is
+//!   `unsafe` if another field, or a struct of all zeros, can give it a value
+//!   that its type doesn't allow, such as a `bool` of 2.
 //! - Sections come in the order above. Leave out the empty ones.
 //! - `inst` and `virtual` methods take `&mut self`. The number is the vtable
 //!   slot: each call looks up the override the object's class has there.
@@ -125,6 +134,7 @@ macro_rules! cordl_define {
         $parent:tt $contract:tt {
             $(implements { $($iface:ty),* $(,)? })?
             $(fields { $($fields:tt)* })?
+            $(accessors { $($accessors:tt)* })?
             $(consts { $($consts:tt)* })?
             $(types { $($types:tt)* })?
             $(methods { $($methods:tt)* })?
@@ -132,6 +142,7 @@ macro_rules! cordl_define {
     ) => {
         cordl_layout! { $kind $generics $name $parent { $($($fields)*)? } }
         cordl_traits! { $kind $generics $name $parent, $ns, $cs }
+        $(cordl_accessors! { $generics $name { $($accessors)* } })?
 
         // Not expanded at all in a build that only needs the definition.
         #[cfg(feature = $feature)]
@@ -249,6 +260,55 @@ macro_rules! cordl_read_field {
     };
 }
 
+/// The fields of a struct with an explicit layout.
+macro_rules! cordl_accessors {
+    ([$($g:ident),*] $name:ident {
+        $($safety:ident fn $getter:ident, $setter:ident : $ty:ty = $offset:literal;)*
+    }) => {
+        impl<$($g: ::libil2cpp::Type),*> $name<$($g),*> {
+            $(
+                cordl_getter! { $safety $getter $ty, $offset }
+                #[inline]
+                pub fn $setter(&mut self, value: $ty) {
+                    const {
+                        assert!($offset + ::std::mem::size_of::<$ty>() <= ::std::mem::size_of::<Self>())
+                    };
+                    // SAFETY: the field is inside the struct, which has no drop glue.
+                    unsafe { (&raw mut *self).byte_add($offset).cast::<$ty>().write_unaligned(value) }
+                }
+            )*
+        }
+    };
+}
+
+macro_rules! cordl_getter {
+    (safe $getter:ident $ty:ty, $offset:literal) => {
+        #[inline]
+        pub fn $getter(&self) -> $ty {
+            // SAFETY: the value is always valid.
+            unsafe { cordl_read_at!(self, $ty, $offset) }
+        }
+    };
+    (unsafe $getter:ident $ty:ty, $offset:literal) => {
+        /// # Safety
+        /// The bytes of the field must hold a valid value of its type. Another
+        /// field can share them, or they can be zero when that isn't valid.
+        #[inline]
+        pub unsafe fn $getter(&self) -> $ty {
+            // SAFETY: the caller checks that the value is valid.
+            unsafe { cordl_read_at!(self, $ty, $offset) }
+        }
+    };
+}
+
+/// Copies the field at an offset, which C# doesn't have to align.
+macro_rules! cordl_read_at {
+    ($this:ident, $ty:ty, $offset:literal) => {{
+        const { assert!($offset + ::std::mem::size_of::<$ty>() <= ::std::mem::size_of::<Self>()) };
+        (&raw const *$this).byte_add($offset).cast::<$ty>().read_unaligned()
+    }};
+}
+
 /// The derives of each kind, which are off by default to save compile time.
 macro_rules! cordl_derive {
     (class $($item:tt)*) => {
@@ -295,7 +355,9 @@ macro_rules! cordl_enum {
         }
     };
     ([] $name:ident : $repr:ident {
-        $first:ident = $first_value:expr $(, $variant:ident = $value:expr)* $(,)?
+        $first:ident = $first_value:literal $(=> $first_cs:literal)?
+        $(, $variant:ident = $value:literal $(=> $cs:literal)?)* $(,)?
+        $(; $($alias:ident = $target:ident $(=> $alias_cs:literal)?),* $(,)?)?
     }) => {
         cordl_derive! { enum
             #[repr($repr)]
@@ -305,11 +367,23 @@ macro_rules! cordl_enum {
                 $($variant = $value,)*
             }
         }
+        $(
+            impl $name {
+                $(pub const $alias: Self = Self::$target;)*
+            }
+        )?
+        #[cfg(feature = "enum_names")]
+        cordl_enum_names! {
+            $name: $repr
+            { $first = $first_value $(=> $first_cs)?, $($variant = $value $(=> $cs)?,)* }
+            { $($($alias = $target $(=> $alias_cs)?,)*)? }
+        }
     };
     // An enum nested in a generic class inherits its type parameters, which
     // a Rust enum could only hold in a variant.
     ([$($g:ident),+] $name:ident : $repr:ident {
-        $($variant:ident = $value:expr),* $(,)?
+        $($variant:ident = $value:literal $(=> $cs:literal)?),* $(,)?
+        $(; $($alias:ident = $target:ident $(=> $alias_cs:literal)?),* $(,)?)?
     }) => {
         cordl_derive! { enum
             #[repr(transparent)]
@@ -320,7 +394,78 @@ macro_rules! cordl_enum {
         }
         impl<$($g: ::libil2cpp::Type),+> $name<$($g),+> {
             $(pub const $variant: Self = Self($value, ::std::marker::PhantomData);)*
+            $($(pub const $alias: Self = Self::$target;)*)?
         }
+    };
+}
+
+/// Conversions between an enum and the names and values of its constants.
+macro_rules! cordl_enum_names {
+    (
+        $name:ident: $repr:ident
+        { $($variant:ident = $value:literal $(=> $cs:literal)?,)* }
+        { $($alias:ident = $target:ident $(=> $alias_cs:literal)?,)* }
+    ) => {
+        impl $name {
+            /// Every value once, in the order of `Enum.GetValues` in C#.
+            #[inline]
+            pub fn values() -> impl DoubleEndedIterator<Item = Self> + ExactSizeIterator {
+                [$(Self::$variant),*].into_iter()
+            }
+            /// The C# name. If several constants have the value, it is the one
+            /// that comes first in the alphabet.
+            #[inline]
+            pub fn name(&self) -> &'static str {
+                match self {
+                    $(Self::$variant => cordl_cs_name!($variant $($cs)?),)*
+                }
+            }
+            /// The constant with this C# name, like `Enum.Parse`.
+            #[inline]
+            pub fn from_name(name: &str) -> ::std::option::Option<Self> {
+                $(if name == cordl_cs_name!($variant $($cs)?) {
+                    return ::std::option::Option::Some(Self::$variant);
+                })*
+                $(if name == cordl_cs_name!($alias $($alias_cs)?) {
+                    return ::std::option::Option::Some(Self::$target);
+                })*
+                ::std::option::Option::None
+            }
+            /// The constant with this value.
+            #[inline]
+            pub fn from_value(value: $repr) -> ::std::option::Option<Self> {
+                match value {
+                    $($value => ::std::option::Option::Some(Self::$variant),)*
+                    _ => ::std::option::Option::None,
+                }
+            }
+        }
+        impl ::std::fmt::Display for $name {
+            #[inline]
+            fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+                f.pad(self.name())
+            }
+        }
+        impl ::std::str::FromStr for $name {
+            type Err = $crate::__cordl::UnknownEnumName;
+            #[inline]
+            fn from_str(name: &str) -> ::std::result::Result<Self, Self::Err> {
+                Self::from_name(name).ok_or_else(|| $crate::__cordl::UnknownEnumName {
+                    enum_name: ::std::stringify!($name),
+                    name: name.to_owned(),
+                })
+            }
+        }
+    };
+}
+
+/// The C# name of a constant, which is only given if it is not the Rust name.
+macro_rules! cordl_cs_name {
+    ($name:ident) => {
+        ::std::stringify!($name)
+    };
+    ($name:ident $cs:literal) => {
+        $cs
     };
 }
 

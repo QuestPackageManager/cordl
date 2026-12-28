@@ -3,9 +3,10 @@ use std::collections::{HashMap, HashSet};
 use brocolib::global_metadata::{ImageIndex, Il2CppTypeDefinition, MethodIndex, TypeDefinitionIndex};
 use itertools::Itertools;
 
-#[cfg(feature = "il2cpp_v39")]
-use super::type_extensions::TypeDefinitionExtensions;
-use super::type_extensions::TypeIndexExt;
+use log::warn;
+
+use super::cs_type_tag::{CsTypeTag, GenericInstantiation};
+use super::type_extensions::{TypeDefinitionExtensions, TypeIndexExt};
 
 #[cfg(all(test, feature = "il2cpp_v39"))]
 mod tests;
@@ -55,6 +56,10 @@ pub struct CordlMetadata<'a> {
 
     pub name_to_tdi: HashMap<Il2cppFullName<'a>, TypeDefinitionIndex>,
     pub blacklisted_types: HashSet<TypeDefinitionIndex>,
+    /// Types that repeat the full name of a type in another assembly, with the type that is
+    /// used instead. That is `None` for a nested type that the other assembly doesn't have.
+    /// See [`Self::find_duplicate_types`].
+    pub duplicate_types: HashMap<TypeDefinitionIndex, Option<TypeDefinitionIndex>>,
 
     /// Which image (assembly) declares a given type - custom attribute tokens are only
     /// unique within their own image, since il2cpp keeps each assembly's original token
@@ -101,6 +106,82 @@ impl<'a> CordlMetadata<'a> {
         }
 
         ty.parent_index.idx_is_valid().then(|| ty.parent_index.idx())
+    }
+
+    /// Whether a type can be generated. `<Module>` for example can't, it has no parent.
+    fn is_valid_type(&self, tdi: TypeDefinitionIndex) -> bool {
+        let td = &self.metadata.global_metadata.type_definitions[tdi];
+        !self.blacklisted_types.contains(&tdi)
+            && (self.parent_type_index(td).is_some() || td.is_interface() || tdi == self.object_tdi)
+    }
+
+    /// Finds the types that repeat the full name of a type in another assembly, such as the
+    /// internal `SR` class. Only one of them is generated: the first valid one in metadata order.
+    ///
+    /// Call this after filling [`Self::blacklisted_types`], and before making any type.
+    pub fn find_duplicate_types(&mut self) {
+        let definitions = &self.metadata.global_metadata.type_definitions;
+        let same_names = (0..definitions.as_vec().len() as u32)
+            .map(TypeDefinitionIndex::new)
+            .filter(|tdi| !definitions[*tdi].declaring_type_index.idx_is_valid())
+            .into_group_map_by(|tdi| {
+                let td = &definitions[*tdi];
+                Il2cppFullName(td.namespace(self.metadata), td.name(self.metadata))
+            })
+            .into_iter()
+            .filter(|(_, types)| types.len() > 1)
+            .sorted();
+
+        for (Il2cppFullName(namespace, name), types) in same_names {
+            let valid = types.iter().find(|tdi| self.is_valid_type(**tdi));
+            if valid.is_some() {
+                let skipped = types.len() - 1;
+                let separator = if namespace.is_empty() { "" } else { "." };
+                warn!("Skipping {skipped} other types named \"{namespace}{separator}{name}\"");
+            }
+
+            let kept = *valid.unwrap_or(&types[0]);
+            for tdi in types.into_iter().filter(|tdi| *tdi != kept) {
+                self.add_duplicate_type(tdi, Some(kept));
+            }
+        }
+    }
+
+    /// Marks a type and the types nested in it as duplicates of `kept` and its nested types
+    fn add_duplicate_type(&mut self, tdi: TypeDefinitionIndex, kept: Option<TypeDefinitionIndex>) {
+        let metadata = self.metadata;
+        let definitions = &metadata.global_metadata.type_definitions;
+        self.duplicate_types.insert(tdi, kept);
+
+        for &nested in definitions[tdi].nested_types(metadata) {
+            let name = definitions[nested].name(metadata);
+            let kept_nested = kept.and_then(|kept| {
+                definitions[kept]
+                    .nested_types(metadata)
+                    .iter()
+                    .copied()
+                    .find(|n| definitions[*n].name(metadata) == name)
+            });
+            self.add_duplicate_type(nested, kept_nested);
+        }
+    }
+
+    pub fn is_duplicate_type(&self, tdi: TypeDefinitionIndex) -> bool {
+        self.duplicate_types.contains_key(&tdi)
+    }
+
+    /// The type that is generated for `tag`, which is another one if `tag` is a duplicate.
+    /// `None` if there isn't any.
+    pub fn deduplicated(&self, tag: CsTypeTag) -> Option<CsTypeTag> {
+        let Some(kept) = self.duplicate_types.get(&tag.get_tdi()) else {
+            return Some(tag);
+        };
+        kept.map(|tdi| match tag {
+            CsTypeTag::TypeDefinitionIndex(_) => tdi.into(),
+            CsTypeTag::GenericInstantiation(g) => {
+                CsTypeTag::GenericInstantiation(GenericInstantiation { tdi, ..g })
+            }
+        })
     }
 
     /// Returns the size of the base object.

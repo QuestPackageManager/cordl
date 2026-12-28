@@ -45,6 +45,7 @@ fn fixture_metadata<'a>(
         object_tdi: find_type(parsed, "System", "Object"),
         name_to_tdi: Default::default(),
         blacklisted_types: Default::default(),
+        duplicate_types: Default::default(),
         tdi_to_image: Default::default(),
         custom_attributes_by_image: Default::default(),
         pointer_size: PointerSize::Bytes8,

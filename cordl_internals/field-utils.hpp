@@ -9,6 +9,8 @@
 
 #include <bit>
 #include <cstddef>
+#include <cstdint>
+#include <type_traits>
 
 namespace UnityEngine {
   class Object;
@@ -69,17 +71,31 @@ namespace cordl_internals {
     return ::i2c::from_object<T, false>(val);
   }
 
-  /// @brief method to set a field for a generic container type
+#pragma endregion // static field getters
+
+  /// @brief sets a field of an object, and tells the garbage collector about the references in it.
+  /// Used by the field setters if cordl ran with `--write-barriers`.
   template <typename T> CORDL_HIDDEN void setInstanceField(Il2CppObject* owner, T* pointer, std::type_identity_t<T>& value) {
-    // if a ref type, use wbarrier
     if constexpr (::i2c::type_check::ref_type<T>) {
-      ::i2c::functions::gc_wbarrier_set_field(owner, static_cast<void**>(static_cast<void*>(pointer)), cordl_internals::convert(value));
+      ::i2c::functions::initialize();
+      ::i2c::functions::gc_wbarrier_set_field(owner, static_cast<void**>(static_cast<void*>(pointer)), ::i2c::to_object<false>(value));
     } else {
-      // if a value type, normal assignment wokrs
       *pointer = value;
+
+      if constexpr (std::is_class_v<T> && sizeof(T) >= sizeof(void*)) {
+        if constexpr (::i2c::type_check::has_class<T>) {
+          static auto* klass = ::i2c::class_of<T>();
+          if (klass && klass->size_inited && !klass->has_references) return;
+        }
+        // il2cpp aligns references, so they can only be in the aligned words of the struct
+        ::i2c::functions::initialize();
+        auto const begin = std::bit_cast<std::uintptr_t>(pointer);
+        for (auto word = (begin + alignof(void*) - 1) & ~(alignof(void*) - 1); word + sizeof(void*) <= begin + sizeof(T); word += sizeof(void*)) {
+          auto** slot = std::bit_cast<void**>(word);
+          ::i2c::functions::gc_wbarrier_set_field(owner, slot, *slot);
+        }
+      }
     }
   }
-
-#pragma endregion // static field getters
 }
 } // end anonymous namespace
