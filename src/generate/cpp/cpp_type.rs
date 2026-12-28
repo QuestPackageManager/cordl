@@ -538,7 +538,11 @@ impl CppType {
         self.make_fields(cs_type.fields, name_resolver, config);
         self.make_methods(cs_type.methods, name_resolver, config);
         self.make_properties(cs_type.properties, name_resolver, config);
-        self.make_constructors(cs_type.constructors, name_resolver, config);
+        // An object of an abstract class has no implementation for its abstract methods, and il2cpp
+        // doesn't check for that when it allocates one
+        if !cs_type.is_abstract {
+            self.make_constructors(cs_type.constructors, name_resolver, config);
+        }
 
         self.make_parent(cs_type.parent, name_resolver);
         self.make_interfaces(cs_type.interfaces, name_resolver, config);
