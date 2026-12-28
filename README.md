@@ -28,7 +28,7 @@ Find the `global-metadata.dat` and `libil2cpp.so` in your IL2CPP binary and run:
 cargo run --features il2cpp_v39 -- --metadata ./global-metadata.dat --libil2cpp ./libil2cpp.so cpp
 ```
 
-Change `cpp` to the target generation of your choosing. Use the `json` target if you wish to use it for other means.
+Change `cpp` to the target generation of your choosing. Use the `single-json` or `multi-json` target if you wish to use it for other means.
 
 ### Tests
 The tests run cordl on small Unity projects built for Android, Linux and Windows. They are in submodules, about 420 MB in total:
