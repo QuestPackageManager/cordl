@@ -66,6 +66,12 @@ Only the files of the enabled types are compiled. Each namespace module and each
 
 The optional `traits` feature gives every interface and abstract class a trait of its overridable methods, named `<Type>_Methods`: the abstract ones are required of whoever implements it, and an ordinary virtual has a default body. The bindings never implement these traits; they are the contract for implementing the C# type elsewhere, such as in [merge-rs](https://github.com/Fernthedev/Merge), where a missing override is a compile error.
 
+The optional `enum_names` feature gives enums `values()`, which iterates over every value, `name()`, `from_name()` and `from_value()`. It also implements `Display` and `FromStr`. The names are the C# ones. Enums nested in generic types, and ones without constants, don't get these.
+
+The fields of a struct with an explicit layout can overlap, so they are functions: `color.r()` and `color.set_r(255)`. The getter is `unsafe` if the bytes may not be a valid value of the field's type.
+
+A constant of an enum type is a number if no variant has its value, such as a combination of flags.
+
 Classes that inherit from `UnityEngine.Object` implement `libil2cpp::UnityObject`. Using a destroyed one through a `Gc` throws a `NullReferenceException`; `GcTracked::is_awake` checks for that first.
 
 A C# `char` is a `libil2cpp::Il2CppChar`. A method that returns a `ref T` gives a copy of the `T`, because il2cpp follows the reference.

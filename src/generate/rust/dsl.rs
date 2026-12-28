@@ -5,7 +5,7 @@ use std::fmt::{self, Display, Formatter};
 
 use itertools::Itertools;
 
-use super::model::{Kind, MethodKind, ParentLayout, RustMethod, RustType};
+use super::model::{Kind, MethodKind, ParentLayout, RustAccessor, RustMethod, RustType};
 
 impl Display for RustType {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
@@ -22,9 +22,7 @@ impl Display for RustType {
         }
         write_header(f, self)?;
         let body = match self.kind {
-            Kind::Enum { .. } => {
-                self.consts.iter().map(|c| format!("        {} = {},\n", c.name, c.value)).join("")
-            }
+            Kind::Enum { .. } => variants(self),
             _ => sections(self),
         };
         match body.is_empty() {
@@ -90,6 +88,20 @@ fn write_comment(f: &mut Formatter<'_>, ty: &RustType) -> fmt::Result {
     Ok(())
 }
 
+/// One line for each constant of an enum, and then the ones that repeat a value.
+fn variants(ty: &RustType) -> String {
+    let line = |name: &str, value: &str, cs_name: &str| match name == cs_name {
+        true => format!("        {name} = {value},\n"),
+        false => format!("        {name} = {value} => {cs_name:?},\n"),
+    };
+    let variants = ty.consts.iter().map(|c| line(&c.name, &c.value, &c.cs_name)).join("");
+    if ty.aliases.is_empty() {
+        return variants;
+    }
+    let aliases = ty.aliases.iter().map(|a| line(&a.name, &a.target, &a.cs_name)).join("");
+    format!("{variants}        ;\n{aliases}")
+}
+
 fn sections(ty: &RustType) -> String {
     let vis = |is_pub| if is_pub { "pub " } else { "" };
     [
@@ -98,6 +110,7 @@ fn sections(ty: &RustType) -> String {
             "fields",
             ty.fields.iter().map(|x| format!("{}{}: {},", vis(x.is_pub), x.name, x.ty)),
         ),
+        section("accessors", ty.accessors.iter().map(accessor)),
         section(
             "consts",
             ty.consts.iter().map(|c| format!("{}: {} = {};", c.name, c.ty, c.value)),
@@ -124,6 +137,12 @@ fn section(name: &str, items: impl Iterator<Item = String>) -> String {
         true => lines,
         false => format!("        {name} {{\n{lines}        }}\n"),
     }
+}
+
+/// One line of `accessors`, such as `safe fn r, set_r: u8 = 0x0;`.
+fn accessor(a: &RustAccessor) -> String {
+    let safety = if a.is_safe { "safe" } else { "unsafe" };
+    format!("{safety} fn {}, {}: {} = {:#x};", a.getter, a.setter, a.ty, a.offset)
 }
 
 /// One line of `methods`, such as `virtual(4) fn Dispose();`.
@@ -165,7 +184,7 @@ fn generics(names: &[String]) -> String {
 pub mod tests {
     use super::*;
     use crate::generate::rust::{
-        model::{RustConst, RustField, RustNestedType, RustParam},
+        model::{RustAccessor, RustAlias, RustConst, RustField, RustNestedType, RustParam},
         names::TypeName,
         types::RustTy,
     };
@@ -186,7 +205,9 @@ pub mod tests {
             kind,
             implements: vec![],
             fields: vec![],
+            accessors: vec![],
             consts: vec![],
+            aliases: vec![],
             nested_types: vec![],
             methods: vec![],
             def_needs: Default::default(),
@@ -222,7 +243,7 @@ pub mod tests {
             RustField { is_pub: false, name: "_other".into(), ty: RustTy::object().gc() },
         ];
         ty.consts =
-            vec![RustConst { name: "MAX".into(), ty: "i32".into(), value: "3i32".into() }];
+            vec![RustConst { name: "MAX".into(), cs_name: "MAX".into(), ty: RustTy::plain("i32"), value: "3i32".into() }];
         ty.nested_types = vec![RustNestedType {
             is_pub: true,
             name: "Baz".into(),
@@ -316,9 +337,40 @@ cordl_type! {
     }
 
     #[test]
+    fn struct_with_accessors() {
+        let mut ty = ty("Foo", &[], Kind::Struct { packed: None, has_default: false });
+        ty.accessors = [("r", "u8", true), ("isSet", "bool", false)]
+            .map(|(name, ty, is_safe)| RustAccessor {
+                getter: name.into(),
+                setter: format!("set_{name}"),
+                ty: RustTy::plain(ty),
+                offset: 0x10,
+                is_safe,
+            })
+            .into();
+        let expected = "        accessors {
+            safe fn r, set_r: u8 = 0x10;
+            unsafe fn isSet, set_isSet: bool = 0x10;
+        }
+";
+        assert!(ty.to_string().contains(expected), "{ty}");
+    }
+
+    #[test]
     fn enum_with_constants() {
         let mut ty = ty("Mode", &[], Kind::Enum { repr: "i32" });
-        ty.consts = vec![RustConst { name: "On".into(), ty: "i32".into(), value: "1i32".into() }];
-        assert!(ty.to_string().contains("    enum Mode: i32 {\n        On = 1i32,\n    }\n"));
+        let constant = |name: &str, cs_name: &str, value: &str| RustConst {
+            name: name.into(),
+            cs_name: cs_name.into(),
+            ty: RustTy::plain("i32"),
+            value: value.into(),
+        };
+        ty.consts = vec![constant("On", "On", "1i32"), constant("_cordl_Self", "Self", "2i32")];
+        let variants = "        On = 1i32,\n        _cordl_Self = 2i32 => \"Self\",\n";
+        assert!(ty.to_string().contains(&format!("    enum Mode: i32 {{\n{variants}    }}\n")));
+        ty.aliases =
+            vec![RustAlias { name: "Yes".into(), cs_name: "Yes".into(), target: "On".into() }];
+        let expected = format!("{variants}        ;\n        Yes = On,\n    }}\n");
+        assert!(ty.to_string().contains(&expected), "{ty}");
     }
 }
