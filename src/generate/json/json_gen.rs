@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use itertools::Itertools;
 
@@ -24,7 +24,7 @@ use super::{
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct JsonTable {
     /// associated with types by their index in types_table
-    pub types: HashMap<usize, JsonType>,
+    pub types: BTreeMap<usize, JsonType>,
     pub types_table: Vec<JsonTypeTag>,
 }
 
@@ -294,8 +294,9 @@ fn make_method(method: &CsMethod, name_resolver: &JsonNameResolver) -> JsonMetho
         .collect_vec();
 
     let json_method_info = JsonMethodInfo {
-        addrs: method.method_data.addrs,
-        estimated_size: method.method_data.estimated_size,
+        // the metadata uses 0 and the maximum for methods without code, such as generic ones
+        addrs: method.method_data.addrs.filter(|addr| *addr != 0),
+        estimated_size: method.method_data.estimated_size.filter(|size| *size != usize::MAX),
         slot: method.method_data.slot,
     };
 
