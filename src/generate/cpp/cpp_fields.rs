@@ -1,5 +1,4 @@
 use crate::data::type_resolver::{ResolvedTypeData, TypeUsage};
-use crate::generate::cpp::config::STATIC_CONFIG;
 use crate::generate::cpp::cpp_type::CORDL_ACCESSOR_FIELD_PREFIX;
 
 use crate::generate::cs_members::CsField;
@@ -14,7 +13,7 @@ use log::warn;
 
 use std::sync::Arc;
 
-use brocolib::runtime_metadata::Il2CppTypeEnum;
+use brocolib::runtime_metadata::{Il2CppType, Il2CppTypeEnum, TypeData};
 
 use brocolib::global_metadata::TypeDefinitionIndex;
 
@@ -288,7 +287,7 @@ pub(crate) fn handle_const_fields(
 
                         cpp_type.requirements.add_impl_include(
                             field_cpp_type,
-                            CppInclude::new_context_typeimpl(field_cpp_context),
+                            CppInclude::new_context_typeimpl(field_cpp_context, config),
                         );
                     }
                 }
@@ -514,6 +513,35 @@ fn method_names_from_fieldinfo(f_cpp_name: &str) -> (String, String) {
     (getter_name, setter_name)
 }
 
+/// Whether a field of this type can be or have a reference to an object. Structs are checked by
+/// `setInstanceField`, as il2cpp knows if they do.
+fn may_hold_references(ty: &Il2CppType, metadata: &CordlMetadata) -> bool {
+    match ty.ty {
+        Il2CppTypeEnum::Boolean
+        | Il2CppTypeEnum::Char
+        | Il2CppTypeEnum::I1
+        | Il2CppTypeEnum::U1
+        | Il2CppTypeEnum::I2
+        | Il2CppTypeEnum::U2
+        | Il2CppTypeEnum::I4
+        | Il2CppTypeEnum::U4
+        | Il2CppTypeEnum::I8
+        | Il2CppTypeEnum::U8
+        | Il2CppTypeEnum::R4
+        | Il2CppTypeEnum::R8
+        | Il2CppTypeEnum::I
+        | Il2CppTypeEnum::U
+        | Il2CppTypeEnum::Ptr => false,
+        Il2CppTypeEnum::Valuetype => match ty.data {
+            TypeData::TypeDefinitionIndex(tdi) => {
+                !tdi.get_type_definition(metadata.metadata).is_enum_type()
+            }
+            _ => true,
+        },
+        _ => true,
+    }
+}
+
 pub(crate) fn prop_methods_from_fieldinfo(
     field: &CsField,
     field_template: Option<CppTemplate>,
@@ -562,24 +590,14 @@ pub(crate) fn prop_methods_from_fieldinfo(
 
     let getter_call = format!("return {field_access};");
     let setter_var_name = "value";
-    // if the declaring type is a value type, we should not use wbarrier
-    let wbarrier_setter = !f_type.valuetype && declaring_is_ref && STATIC_CONFIG.use_wbarrier;
-    let setter_call = match wbarrier_setter {
-        // setter for generic type
-        true if field_template.as_ref().is_some_and(|s| !s.names.is_empty()) => {
-            format!(
-                "::cordl_internals::setInstanceField(this, &{field_access}, {setter_var_name});"
-            )
-        }
-        // ref type field write on a ref type
-        true => {
-            format!(
-                "::i2c::functions::gc_wbarrier_set_field(this, static_cast<void**>(static_cast<void*>(&{field_access})), cordl_internals::convert(std::forward<decltype({setter_var_name})>({setter_var_name})));"
-            )
-        }
-        false => {
-            format!("{field_access} = {setter_var_name};")
-        }
+    // the setter of a struct can't tell whether the struct is inside of an object, so it can't use a barrier
+    let use_write_barrier =
+        config.write_barriers && declaring_is_ref && may_hold_references(f_type, metadata);
+    let setter_call = match use_write_barrier {
+        true => format!(
+            "::cordl_internals::setInstanceField(this, &{field_access}, {setter_var_name});"
+        ),
+        false => format!("{field_access} = {setter_var_name};"),
     };
 
     let getter_decl = CppMethodDecl {
@@ -634,7 +652,7 @@ pub(crate) fn prop_methods_from_fieldinfo(
         brief: None,
         body: None,      //TODO:
         is_const: false, // TODO: readonly fields?
-        is_constexpr: (!f_type.is_static() || f_type.is_constant()) && !wbarrier_setter,
+        is_constexpr: (!f_type.is_static() || f_type.is_constant()) && !use_write_barrier,
         is_inline: true,
         is_virtual: false,
         is_implicit_operator: false,

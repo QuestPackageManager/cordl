@@ -21,7 +21,7 @@ use std::{
 };
 
 use super::{
-    config::STATIC_CONFIG,
+    config::CppGenerationConfig,
     cpp_context::CppContext,
     cpp_name_resolver::CppNameResolver,
     cpp_type::{
@@ -843,15 +843,15 @@ impl CppParam {
 
 impl CppInclude {
     // smelly use of config but whatever
-    pub fn new_context_typedef(context: &CppContext) -> Self {
+    pub fn new_context_typedef(context: &CppContext, config: &CppGenerationConfig) -> Self {
         Self {
-            include: diff_paths(&context.typedef_path, &STATIC_CONFIG.header_path).unwrap(),
+            include: diff_paths(&context.typedef_path, &config.header_path).unwrap(),
             system: false,
         }
     }
-    pub fn new_context_typeimpl(context: &CppContext) -> Self {
+    pub fn new_context_typeimpl(context: &CppContext, config: &CppGenerationConfig) -> Self {
         Self {
-            include: diff_paths(&context.type_impl_path, &STATIC_CONFIG.header_path).unwrap(),
+            include: diff_paths(&context.type_impl_path, &config.header_path).unwrap(),
             system: false,
         }
     }

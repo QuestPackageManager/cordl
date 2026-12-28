@@ -1,24 +1,27 @@
-use std::{path::PathBuf, sync::LazyLock};
-
-pub static STATIC_CONFIG: LazyLock<CppGenerationConfig> = LazyLock::new(|| CppGenerationConfig {
-    header_path: PathBuf::from("./codegen/include"),
-    dst_internals_path: PathBuf::from("./codegen/include/cordl_internals"),
-    dst_header_internals_file: PathBuf::from(
-        "./codegen/include/cordl_internals/cordl_internals.hpp",
-    ),
-    use_anonymous_namespace: false,
-    use_wbarrier: false,
-});
+use std::path::PathBuf;
 
 pub struct CppGenerationConfig {
     pub header_path: PathBuf,
     pub dst_internals_path: PathBuf,
     pub dst_header_internals_file: PathBuf,
     pub use_anonymous_namespace: bool,
-    pub use_wbarrier: bool,
+    /// Whether field setters tell the garbage collector about the references they write
+    pub write_barriers: bool,
 }
 
 impl CppGenerationConfig {
+    pub fn new(write_barriers: bool) -> Self {
+        let header_path = PathBuf::from("./codegen/include");
+        let dst_internals_path = header_path.join("cordl_internals");
+        Self {
+            dst_header_internals_file: dst_internals_path.join("cordl_internals.hpp"),
+            dst_internals_path,
+            header_path,
+            use_anonymous_namespace: false,
+            write_barriers,
+        }
+    }
+
     pub fn namespace_cpp(&self, string: &str) -> String {
         let final_ns = if string.is_empty() {
             "GlobalNamespace".to_owned()
@@ -117,20 +120,21 @@ impl CppGenerationConfig {
 
 #[cfg(test)]
 mod tests {
-    use super::STATIC_CONFIG;
+    use super::CppGenerationConfig;
 
     #[test]
     fn compiler_generated_identifiers_are_valid_cpp_names() {
+        let config = CppGenerationConfig::new(false);
         assert_eq!(
-            STATIC_CONFIG.name_cpp("__StaticArrayInitTypeSize=188"),
+            config.name_cpp("__StaticArrayInitTypeSize=188"),
             "__StaticArrayInitTypeSize_188"
         );
         assert_eq!(
-            STATIC_CONFIG.sanitize_to_cpp_name("Details::__StaticArrayInitTypeSize=188"),
+            config.sanitize_to_cpp_name("Details::__StaticArrayInitTypeSize=188"),
             "Details____StaticArrayInitTypeSize_188"
         );
-        assert_eq!(STATIC_CONFIG.name_cpp("23E41CE5"), "_cordl_23E41CE5");
-        assert_eq!(STATIC_CONFIG.name_cpp("class"), "_cordl_class");
-        assert_eq!(STATIC_CONFIG.name_cpp("List`1"), "List_1");
+        assert_eq!(config.name_cpp("23E41CE5"), "_cordl_23E41CE5");
+        assert_eq!(config.name_cpp("class"), "_cordl_class");
+        assert_eq!(config.name_cpp("List`1"), "List_1");
     }
 }

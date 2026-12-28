@@ -1,4 +1,4 @@
-use std::process::Command;
+use std::{path::Path, process::Command};
 
 use color_eyre::{Section, eyre::Result};
 use filesize::PathExt;
@@ -11,7 +11,7 @@ use crate::{
     INTERNALS_DIR,
     generate::{
         cpp::{
-            config::STATIC_CONFIG,
+            config::CppGenerationConfig,
             cpp_context_collection::CppContextCollection,
             cpp_members::CppMember,
             handlers::{object, unity, value_type},
@@ -24,10 +24,11 @@ use crate::{
 pub fn run_cpp(
     cs_collection: TypeContextCollection,
     metadata: &CordlMetadata,
+    config: &CppGenerationConfig,
     format: bool,
 ) -> color_eyre::Result<()> {
     let mut cpp_context_collection =
-        CppContextCollection::from_cs_collection(cs_collection, metadata, &STATIC_CONFIG);
+        CppContextCollection::from_cs_collection(cs_collection, metadata, config);
 
     info!("Registering handlers!");
     // il2cpp_internals::register_il2cpp_types(&mut metadata)?;
@@ -37,26 +38,26 @@ pub fn run_cpp(
 
     // let e = cpp_context_collection.cyclic_include_check()?;
 
-    if STATIC_CONFIG.header_path.exists() {
-        std::fs::remove_dir_all(&STATIC_CONFIG.header_path)?;
+    if config.header_path.exists() {
+        std::fs::remove_dir_all(&config.header_path)?;
     }
-    std::fs::create_dir_all(&STATIC_CONFIG.header_path)?;
+    std::fs::create_dir_all(&config.header_path)?;
 
     info!(
         "Copying config to codegen folder {:?}",
-        STATIC_CONFIG.dst_internals_path
+        config.dst_internals_path
     );
 
-    std::fs::create_dir_all(&STATIC_CONFIG.dst_internals_path)?;
+    std::fs::create_dir_all(&config.dst_internals_path)?;
 
     // extract contents of the cordl internals folder into destination
-    INTERNALS_DIR.extract(&STATIC_CONFIG.dst_internals_path)?;
+    INTERNALS_DIR.extract(&config.dst_internals_path)?;
 
     const write_all: bool = true;
     if write_all {
         info!("Writing all");
-        cpp_context_collection.write_all(&STATIC_CONFIG)?;
-        cpp_context_collection.write_namespace_headers()?;
+        cpp_context_collection.write_all(config)?;
+        cpp_context_collection.write_namespace_headers(config)?;
     } else {
         // for t in &metadata.type_definitions {
         //     // Handle the generation for a single type
@@ -88,7 +89,7 @@ pub fn run_cpp(
             .find(|(_, c)| c.get_types().iter().any(|(_, t)| t.cpp_template.is_some()))
             .unwrap()
             .1
-            .write(&STATIC_CONFIG)?;
+            .write(config)?;
         info!("List Generic type");
         cpp_context_collection
             .get()
@@ -100,7 +101,7 @@ pub fn run_cpp(
             })
             .unwrap()
             .1
-            .write(&STATIC_CONFIG)?;
+            .write(config)?;
         info!("Value type");
         cpp_context_collection
             .get()
@@ -112,7 +113,7 @@ pub fn run_cpp(
             })
             .unwrap()
             .1
-            .write(&STATIC_CONFIG)?;
+            .write(config)?;
         // info!("Nested type");
         // cpp_context_collection
         //     .get()
@@ -151,7 +152,7 @@ pub fn run_cpp(
             })
             .unwrap()
             .1
-            .write(&STATIC_CONFIG)?;
+            .write(config)?;
         // info!("Default param");
         // cpp_context_collection
         //     .get()
@@ -170,7 +171,7 @@ pub fn run_cpp(
         //     .nth(2)
         //     .unwrap()
         //     .1
-        //     .write(&STATIC_CONFIG)?;
+        //     .write(config)?;
         info!("Enum type");
         cpp_context_collection
             .get()
@@ -178,7 +179,7 @@ pub fn run_cpp(
             .find(|(_, c)| c.get_types().iter().any(|(_, t)| t.is_enum_type))
             .unwrap()
             .1
-            .write(&STATIC_CONFIG)?;
+            .write(config)?;
         info!("UnityEngine.Object");
         cpp_context_collection
             .get()
@@ -190,7 +191,7 @@ pub fn run_cpp(
             })
             .unwrap()
             .1
-            .write(&STATIC_CONFIG)?;
+            .write(config)?;
         info!("BeatmapSaveDataHelpers");
         cpp_context_collection
             .get()
@@ -202,7 +203,7 @@ pub fn run_cpp(
             })
             .unwrap()
             .1
-            .write(&STATIC_CONFIG)?;
+            .write(config)?;
         info!("HMUI.ViewController");
         cpp_context_collection
             .get()
@@ -214,7 +215,7 @@ pub fn run_cpp(
             })
             .unwrap()
             .1
-            .write(&STATIC_CONFIG)?;
+            .write(config)?;
         info!("UnityEngine.Component");
         cpp_context_collection
             .get()
@@ -226,7 +227,7 @@ pub fn run_cpp(
             })
             .unwrap()
             .1
-            .write(&STATIC_CONFIG)?;
+            .write(config)?;
         info!("UnityEngine.GameObject");
         cpp_context_collection
             .get()
@@ -238,7 +239,7 @@ pub fn run_cpp(
             })
             .unwrap()
             .1
-            .write(&STATIC_CONFIG)?;
+            .write(config)?;
         info!("UnityEngine.UIElements.UIR.IMeshGenerator");
         cpp_context_collection
             .get()
@@ -250,7 +251,7 @@ pub fn run_cpp(
             })
             .unwrap()
             .1
-            .write(&STATIC_CONFIG)?;
+            .write(config)?;
         info!("MainFlowCoordinator");
         cpp_context_collection
             .get()
@@ -262,7 +263,7 @@ pub fn run_cpp(
             })
             .unwrap()
             .1
-            .write(&STATIC_CONFIG)?;
+            .write(config)?;
         info!("OVRPlugin");
         cpp_context_collection
             .get()
@@ -274,7 +275,7 @@ pub fn run_cpp(
             })
             .unwrap()
             .1
-            .write(&STATIC_CONFIG)?;
+            .write(config)?;
         info!("HMUI.IValueChanger");
         cpp_context_collection
             .get()
@@ -286,7 +287,7 @@ pub fn run_cpp(
             })
             .unwrap()
             .1
-            .write(&STATIC_CONFIG)?;
+            .write(config)?;
         info!("System.ValueType");
         cpp_context_collection
             .get()
@@ -298,7 +299,7 @@ pub fn run_cpp(
             })
             .unwrap()
             .1
-            .write(&STATIC_CONFIG)?;
+            .write(config)?;
         info!("System.ValueTuple_2");
         cpp_context_collection
             .get()
@@ -310,7 +311,7 @@ pub fn run_cpp(
             })
             .unwrap()
             .1
-            .write(&STATIC_CONFIG)?;
+            .write(config)?;
         info!("System.Decimal");
         cpp_context_collection
             .get()
@@ -322,7 +323,7 @@ pub fn run_cpp(
             })
             .unwrap()
             .1
-            .write(&STATIC_CONFIG)?;
+            .write(config)?;
         info!("System.Enum");
         cpp_context_collection
             .get()
@@ -334,7 +335,7 @@ pub fn run_cpp(
             })
             .unwrap()
             .1
-            .write(&STATIC_CONFIG)?;
+            .write(config)?;
         info!("System.MulticastDelegate");
         cpp_context_collection
             .get()
@@ -346,7 +347,7 @@ pub fn run_cpp(
             })
             .unwrap()
             .1
-            .write(&STATIC_CONFIG)?;
+            .write(config)?;
         info!("System.Delegate");
         cpp_context_collection
             .get()
@@ -358,7 +359,7 @@ pub fn run_cpp(
             })
             .unwrap()
             .1
-            .write(&STATIC_CONFIG)?;
+            .write(config)?;
         info!("BeatmapSaveDataVersion3.BeatmapSaveData.EventBoxGroup_1");
         cpp_context_collection
             .get()
@@ -370,25 +371,25 @@ pub fn run_cpp(
             })
             .unwrap()
             .1
-            .write(&STATIC_CONFIG)?;
+            .write(config)?;
         // for (_, context) in cpp_context_collection.get() {
         //     context.write().unwrap();
         // }
     }
 
     if format {
-        format_files()?;
+        format_files(&config.header_path)?;
     }
 
     Ok(())
 }
 
-fn format_files() -> color_eyre::Result<()> {
+fn format_files(header_path: &Path) -> color_eyre::Result<()> {
     info!("Formatting!");
 
     use walkdir::WalkDir;
 
-    let files: Vec<DirEntry> = WalkDir::new(&STATIC_CONFIG.header_path)
+    let files: Vec<DirEntry> = WalkDir::new(header_path)
         .into_iter()
         .filter(|f| f.as_ref().is_ok_and(|f| f.path().is_file()))
         .try_collect()?;

@@ -47,6 +47,8 @@ Define `CORDL_CHECKS` when compiling to enable the static asserts that check typ
 
 Calling an instance method on a null pointer throws a `NullException`, unless `NO_RUNTIME_INSTANCE_METHOD_NULL_CHECKS` is defined. Compile with `-fno-delete-null-pointer-checks` to rely on that: C++ assumes that `this` is never null, so clang removes these checks from optimized builds otherwise.
 
+Pass `--write-barriers` to cordl to make the field setters tell the garbage collector about the references they write, which an incremental collector needs. It's off by default. It only covers assigning to a field (`object->field = value`): writing through a reference to the field, such as `object->field.x = value`, doesn't use a barrier, and neither do the setters of structs.
+
 ### Rust bindings
 
 For a v39 game, generate and check the crate from the repository root with matching metadata and library files.

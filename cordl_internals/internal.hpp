@@ -40,13 +40,6 @@ namespace cordl_internals {
     #else
         #define CORDL_FIELD_NULL_CHECK(inst)
     #endif
-
-    template<typename T>
-    requires(std::is_pointer_v<T>)
-    constexpr inline void* convert(T&& inst) { return static_cast<void*>(const_cast<void*>(static_cast<const void*>(inst))); }
-
-    template<::i2c::type_check::wrapper_type T>
-    constexpr inline void* convert(T&& inst) { return inst.convert(); }
 }
 }
 

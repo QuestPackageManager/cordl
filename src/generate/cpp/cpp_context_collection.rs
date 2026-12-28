@@ -11,7 +11,7 @@ use log::{info, trace, warn};
 use pathdiff::diff_paths;
 
 use crate::generate::{
-    cpp::{config::STATIC_CONFIG, cpp_members::CppTemplate}, cs_context_collection::TypeContextCollection, cs_type::CsType, cs_type_tag::CsTypeTag, metadata::CordlMetadata,
+    cpp::cpp_members::CppTemplate, cs_context_collection::TypeContextCollection, cs_type::CsType, cs_type_tag::CsTypeTag, metadata::CordlMetadata,
 };
 
 unsafe impl Send for CsTypeTag {}
@@ -82,6 +82,7 @@ impl CppContextCollection {
         type_tag: CsTypeTag,
         cs_type: &CsType,
         metadata: &CordlMetadata,
+        config: &CppGenerationConfig,
     ) {
         let Some(generic_container) = cs_type.generic_container.as_ref() else {
             return;
@@ -101,6 +102,7 @@ impl CppContextCollection {
         let name_resolver = CppNameResolver {
             cordl_metadata: metadata,
             collection: self,
+            config,
         };
         cpp_type.cpp_template = Some(CppTemplate::make_constrained(
             generic_container,
@@ -137,6 +139,7 @@ impl CppContextCollection {
         let name_resolver = CppNameResolver {
             cordl_metadata: metadata,
             collection: self,
+            config,
         };
 
         cpp_type.fill(cs_type, &name_resolver, config);
@@ -296,13 +299,13 @@ impl CppContextCollection {
             .collect()
     }
 
-    pub fn write_namespace_headers(&self) -> color_eyre::Result<()> {
+    pub fn write_namespace_headers(&self, config: &CppGenerationConfig) -> color_eyre::Result<()> {
         self.all_contexts
             .iter()
             .into_group_map_by(|(_, c)| c.fundamental_path.parent())
             .into_iter()
             .try_for_each(|(dir, contexts)| -> color_eyre::Result<()> {
-                let namespace = if dir.unwrap() == STATIC_CONFIG.header_path {
+                let namespace = if dir.unwrap() == config.header_path {
                     "GlobalNamespace"
                 } else {
                     dir.unwrap().file_name().unwrap().to_str().unwrap()
@@ -324,7 +327,7 @@ impl CppContextCollection {
                     // add includes
                     .map(|(_, c)| {
                         let stripped_path =
-                            diff_paths(&c.fundamental_path, &STATIC_CONFIG.header_path).unwrap();
+                            diff_paths(&c.fundamental_path, &config.header_path).unwrap();
 
                         let stripped_path_friendly = if cfg!(windows) {
                             stripped_path.to_string_lossy().replace('\\', "/")

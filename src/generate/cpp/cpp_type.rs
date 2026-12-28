@@ -738,7 +738,7 @@ impl CppType {
 
         self.requirements.add_impl_include(
             Some(base_type_cpp_type),
-            CppInclude::new_context_typeimpl(base_type_context),
+            CppInclude::new_context_typeimpl(base_type_context, name_resolver.config),
         );
 
         self.parent = Some(parent_name.remove_pointer().combine_all());
@@ -877,7 +877,7 @@ impl CppType {
                     nested.generic_instantiations_args_types.is_none(),
                 );
                 let fd = CppForwardDeclare::from_cpp_type(nested);
-                let inc = CppInclude::new_context_typedef(nested_context);
+                let inc = CppInclude::new_context_typedef(nested_context, config);
 
                 (alias, fd, inc)
             })

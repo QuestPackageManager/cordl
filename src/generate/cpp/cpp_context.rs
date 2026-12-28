@@ -13,7 +13,6 @@ use log::trace;
 use pathdiff::diff_paths;
 
 use crate::generate::context::TypeContext;
-use crate::generate::cpp::config::STATIC_CONFIG;
 use crate::generate::cpp::cpp_members::{CppForwardDeclare, CppInclude};
 use crate::generate::cpp::cpp_type::CORDL_NO_INCLUDE_IMPL_DEFINE;
 
@@ -251,7 +250,7 @@ impl CppContext {
         // this is so confusing but basically gets the relative folder
         // navigation for `_config.hpp`
         let dest_path = diff_paths(
-            &STATIC_CONFIG.dst_header_internals_file,
+            &config.dst_header_internals_file,
             self.typedef_path.parent().unwrap(),
         )
         .unwrap();
@@ -373,7 +372,7 @@ impl CppContext {
         )?;
 
         // anonymous namespace
-        if STATIC_CONFIG.use_anonymous_namespace {
+        if config.use_anonymous_namespace {
             writeln!(typedef_writer, "CORDL_MODULE_EXPORT_STRUCT namespace {{")?;
             writeln!(typeimpl_writer, "CORDL_MODULE_EXPORT_STRUCT namespace {{")?;
         }
@@ -458,7 +457,7 @@ impl CppContext {
         }
 
         // end anonymous namespace
-        if STATIC_CONFIG.use_anonymous_namespace {
+        if config.use_anonymous_namespace {
             writeln!(typedef_writer, "}} // end anonymous namespace")?;
             writeln!(typeimpl_writer, "}} // end anonymous namespace")?;
         }

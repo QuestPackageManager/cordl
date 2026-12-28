@@ -82,6 +82,11 @@ struct Cli {
     #[clap(short, long)]
     remove_verbose_comments: bool,
 
+    /// Make the setters of C++ fields use the garbage collector's write barriers
+    #[cfg(feature = "cpp")]
+    #[clap(long)]
+    write_barriers: bool,
+
     #[clap(value_parser)]
     target: TargetLang,
 
@@ -434,7 +439,8 @@ fn main() -> color_eyre::Result<()> {
         TargetLang::Cpp => {
             use generate::cpp;
 
-            cpp::cpp_main::run_cpp(cs_context_collection, &metadata, cli.format)?;
+            let config = cpp::config::CppGenerationConfig::new(cli.write_barriers);
+            cpp::cpp_main::run_cpp(cs_context_collection, &metadata, &config, cli.format)?;
             Ok(())
         }
         #[cfg(feature = "json")]
