@@ -482,6 +482,7 @@ impl PartialEq for CppMethodDecl {
             && self.is_const == other.is_const
             && self.is_no_except == other.is_no_except
             && self.is_implicit_operator == other.is_implicit_operator
+            && self.is_explicit_operator == other.is_explicit_operator
             && self.is_inline == other.is_inline
             && self.brief == other.brief
             // can't gurantee body is equal

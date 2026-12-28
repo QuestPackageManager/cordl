@@ -405,7 +405,10 @@ fn literal(value: &CsValue) -> Result<String> {
 
     Ok(match value {
         CsValue::String(s) => format!("{:?}", s.replace("\\\\", "\\")),
-        CsValue::Char(c) => format!("__il::Il2CppChar('{c}' as u16)"),
+        CsValue::Char(unit) => match char::from_u32((*unit).into()) {
+            Some(c) => format!("__il::Il2CppChar('{}' as u16)", c.escape_default()),
+            None => format!("__il::Il2CppChar({unit:#x})"), // a surrogate isn't a `char`
+        },
         CsValue::Bool(b) => b.to_string(),
         CsValue::U8(n) => format!("{n}u8"),
         CsValue::U16(n) => format!("{n}u16"),

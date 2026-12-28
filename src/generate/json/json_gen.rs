@@ -7,7 +7,10 @@ use serde::{Deserialize, Serialize};
 use crate::generate::{
     cs_attributes::CsAttribute,
     cs_context_collection::TypeContextCollection,
-    cs_members::{CsField, CsGenericContainer, CsMethod, CsParam, CsParamFlags, CsProperty, CsValue},
+    cs_members::{
+        CsField, CsGenericContainer, CsMethod, CsParam, CsParamFlags, CsProperty, CsValue,
+        escape_utf16_unit,
+    },
     cs_type::CsType,
     cs_type_tag::CsTypeTag,
     metadata::CordlMetadata,
@@ -146,7 +149,7 @@ fn attribute_type_name(tag: CsTypeTag, metadata: &CordlMetadata) -> String {
 fn make_value(value: &CsValue, metadata: &CordlMetadata) -> JsonValue {
     match value {
         CsValue::String(v) => JsonValue::String(v.clone()),
-        CsValue::Char(v) => JsonValue::Char(v.clone()),
+        CsValue::Char(v) => JsonValue::Char(escape_utf16_unit(*v)),
         CsValue::Bool(v) => JsonValue::Bool(*v),
         CsValue::U8(v) => JsonValue::U8(*v),
         CsValue::U16(v) => JsonValue::U16(*v),

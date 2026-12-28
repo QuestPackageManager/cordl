@@ -23,6 +23,7 @@ use crate::{
         cs_attributes,
         cs_members::{
             CSMethodFlags, CsConstructor, CsField, CsMethod, CsParam, CsProperty, CsValue,
+            escape_utf16_unit,
         },
         cs_type::CsType,
         cs_type_tag::CsTypeTag,
@@ -1235,7 +1236,7 @@ impl CppType {
         #[cfg(feature = "il2cpp_v29")]
         let aligned_calculated_size = match size_info.natural_alignment as u32 {
             0 => size_info.calculated_instance_size,
-            alignment => (size_info.calculated_instance_size + alignment) & !(alignment - 1),
+            alignment => (size_info.calculated_instance_size + alignment - 1) & !(alignment - 1),
         };
         #[cfg(any(feature = "il2cpp_v31", feature = "il2cpp_v39"))]
         let aligned_calculated_size = size_info.calculated_instance_size;
@@ -1762,7 +1763,9 @@ impl fmt::Display for CsValue {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             CsValue::String(s) => write!(f, "u\"{}\"", s),
-            CsValue::Char(s) => write!(f, "u'{}'", s),
+            // a surrogate can't be written as a character, only as a number
+            CsValue::Char(c @ 0xd800..=0xdfff) => write!(f, "u'\\x{c:x}'"),
+            CsValue::Char(c) => write!(f, "u'{}'", escape_utf16_unit(*c)),
             CsValue::Bool(v) => write!(f, "{}", if *v { "true" } else { "false" }),
             CsValue::U8(x) => write!(f, "static_cast<uint8_t>(0x{:x}u)", x),
             CsValue::U16(x) => write!(f, "static_cast<uint16_t>(0x{:x}u)", x),
@@ -1810,6 +1813,25 @@ impl fmt::Display for CsValue {
                 // CordlMetadata is available to take as a parameter.
                 unreachable!("{self:?} is not a valid field/parameter default value")
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn char_literals() {
+        for (unit, literal) in [
+            (0x61, "u'a'"),
+            (0x0a, r"u'\n'"),
+            (0x27, r"u'\''"),
+            (0xb0, r"u'\u{b0}'"),
+            (0xd800, r"u'\xd800'"),
+            (0xdfff, r"u'\xdfff'"),
+        ] {
+            assert_eq!(CsValue::Char(unit).to_string(), literal);
         }
     }
 }

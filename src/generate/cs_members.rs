@@ -61,7 +61,8 @@ pub struct CsMethodData {
 #[derive(Clone, Debug, PartialEq, PartialOrd)]
 pub enum CsValue {
     String(String),
-    Char(String),
+    /// A UTF-16 code unit, which can be half of a surrogate pair
+    Char(u16),
     Bool(bool),
 
     U8(u8),
@@ -98,7 +99,7 @@ impl CsValue {
     pub fn to_display_string(&self, metadata: &CordlMetadata) -> String {
         match self {
             CsValue::String(v) => format!("\"{v}\""),
-            CsValue::Char(v) => format!("'{v}'"),
+            CsValue::Char(v) => format!("'{}'", escape_utf16_unit(*v)),
             CsValue::Bool(v) => v.to_string(),
             CsValue::U8(v) => v.to_string(),
             CsValue::U16(v) => v.to_string(),
@@ -154,10 +155,7 @@ impl CsValue {
             Il2CppTypeEnum::U | Il2CppTypeEnum::U8 => CsValue::U64(cursor.read_u64::<Endian>()?),
             Il2CppTypeEnum::R4 => CsValue::F32(cursor.read_f32::<Endian>()?),
             Il2CppTypeEnum::R8 => CsValue::F64(cursor.read_f64::<Endian>()?),
-            Il2CppTypeEnum::Char => {
-                let v = cursor.read_u16::<Endian>()?;
-                CsValue::Char(String::from_utf16_lossy(&[v]).escape_default().to_string())
-            }
+            Il2CppTypeEnum::Char => CsValue::Char(cursor.read_u16::<Endian>()?),
             _ => {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
@@ -165,6 +163,15 @@ impl CsValue {
                 ));
             }
         })
+    }
+}
+
+/// Escapes a C# `char`, such as `\n` or `\u{b0}`
+pub fn escape_utf16_unit(unit: u16) -> String {
+    match char::from_u32(unit.into()) {
+        Some(c) => c.escape_default().to_string(),
+        // a surrogate isn't a character on its own
+        None => format!("\\u{{{unit:x}}}"),
     }
 }
 
