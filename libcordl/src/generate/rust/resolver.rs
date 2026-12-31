@@ -11,7 +11,10 @@ use crate::{
     },
 };
 
-use super::{names::TypeNames, types::RustTy};
+use super::{
+    names::{TypeNames, ident},
+    types::RustTy,
+};
 
 /// Which feature of a type needs which feature of a type it refers to.
 #[derive(Clone, Copy)]
@@ -139,7 +142,7 @@ impl Resolver<'_, '_> {
     fn type_parameter(&self, index: GenericParameterIndex) -> RustTy {
         let metadata = self.metadata.metadata;
         let parameter = &metadata.global_metadata.generic_parameters[index];
-        RustTy::plain(parameter.name(metadata))
+        RustTy::plain(ident(parameter.name(metadata)))
     }
 }
 

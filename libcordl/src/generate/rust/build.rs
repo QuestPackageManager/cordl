@@ -6,6 +6,7 @@ use ahash::AHashSet;
 use brocolib::runtime_metadata::Il2CppTypeEnum;
 use color_eyre::eyre::{ContextCompat, Result, WrapErr, bail};
 use itertools::Itertools;
+use log::warn;
 
 use crate::{
     data::type_resolver::ResolvedTypeData,
@@ -26,6 +27,9 @@ use super::{
     resolver::{Need, Resolver, primitive},
     types::RustTy,
 };
+
+/// How many parameters `libil2cpp::Arguments` supports.
+const MAX_PARAMS: usize = 32;
 
 pub fn build(cs: &CsType, names: &TypeNames, metadata: &CordlMetadata) -> Result<RustType> {
     let name = names.get(cs.self_tag)?;
@@ -277,7 +281,7 @@ impl Builder<'_, '_> {
                 },
                 // A nested type also lists the parameters it inherits.
                 generics: nested.generics[self.name.generics.len()..].to_vec(),
-                target: nested.to_ty(),
+                target: nested.nested_in(self.name),
                 feature: nested.impl_feature.clone(),
             })
             .sorted_by_cached_key(|nested| (nested.name.clone(), nested.target.to_string()))
@@ -316,6 +320,14 @@ impl Builder<'_, '_> {
         if let Some(name) = methods.iter().map(|m| &m.name).duplicates().next() {
             bail!("two methods have the name {name}");
         }
+        methods.retain(|m| {
+            let is_callable = m.params.len() <= MAX_PARAMS;
+            if !is_callable {
+                let (class, count) = (&self.name.path, m.params.len());
+                warn!("Left out {class}::{}, which has {count} parameters", m.name);
+            }
+            is_callable
+        });
         Ok(methods)
     }
 

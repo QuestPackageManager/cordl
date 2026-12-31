@@ -1,6 +1,9 @@
 //! Names of Rust items, files and Cargo features, made from C# names.
 
-use std::path::{Path, PathBuf};
+use std::{
+    borrow::Cow,
+    path::{Path, PathBuf},
+};
 
 use ahash::{AHashMap, AHashSet};
 use color_eyre::eyre::{ContextCompat, Result};
@@ -71,6 +74,16 @@ impl TypeName {
             args: self.generics.iter().map(RustTy::plain).collect(),
         }
     }
+
+    /// The type as `outer`, which it is nested in, refers to it. It starts with
+    /// the parameters of `outer`, but obfuscators give those another name.
+    pub fn nested_in(&self, outer: &Self) -> RustTy {
+        let own = &self.generics[outer.generics.len()..];
+        RustTy::Named {
+            path: self.path.clone(),
+            args: outer.generics.iter().chain(own).map(RustTy::plain).collect(),
+        }
+    }
 }
 
 /// The name of every type, known before any of their members.
@@ -97,7 +110,7 @@ impl TypeNames {
 
 /// The names of the type parameters of a type or method.
 pub fn generics(container: Option<&CsGenericContainer>) -> Vec<String> {
-    container.into_iter().flat_map(|c| c.just_names().cloned()).collect()
+    container.into_iter().flat_map(|c| c.just_names()).map(|name| ident(name)).collect()
 }
 
 /// The module that holds a type and the ones nested in it, such as
@@ -164,24 +177,30 @@ pub fn overload_name(cs_name: &str, overloads: &[Vec<String>], index: usize) -> 
     }
 }
 
-/// A C# name as a Rust identifier.
+/// A C# name as a Rust identifier. Obfuscators and compilers use characters
+/// that C# itself doesn't allow.
 pub fn ident(name: &str) -> String {
-    if name.trim().is_empty() {
+    if name.trim_matches(' ').is_empty() {
         return "_cordl_fixed_empty_name_whitespace".to_owned();
     }
     if is_reserved(name) {
         return format!("_cordl_{name}");
     }
-    let name = name.replace(
-        [
-            '<', '>', '`', '/', '.', ':', '|', ',', '(', ')', '*', '=', '$', '[', ']', '-', ' ',
-            '&',
-        ],
-        "_",
-    );
+    let name: String = name.chars().map(ident_char).collect();
     match name.starts_with(char::is_numeric) {
         true => format!("_cordl_{name}"),
         false => name,
+    }
+}
+
+/// `c`, or what stands in for it in an identifier. Obfuscated names can differ
+/// in only an unprintable character, so those become their code.
+fn ident_char(c: char) -> Cow<'static, str> {
+    match c {
+        '_' => "_".into(),
+        c if c.is_alphanumeric() => c.to_string().into(),
+        c if c == ' ' || c.is_ascii_punctuation() => "_".into(),
+        c => format!("_u{:x}", u32::from(c)).into(),
     }
 }
 
@@ -282,6 +301,39 @@ mod tests {
         {
             assert_eq!(ident(name), rust);
         }
+    }
+
+    #[test]
+    fn obfuscated_and_compiler_generated_identifiers() {
+        for (name, rust) in [
+            ("\u{1}", "_u1"),
+            ("\u{2}", "_u2"),
+            ("\t", "_u9"),
+            ("\u{200b}", "_u200b"),
+            ("<N>j__TPar", "_N_j__TPar"),
+            ("RPC_Pull@Invoker", "RPC_Pull_Invoker"),
+            ("été", "été"),
+        ] {
+            assert_eq!(ident(name), rust);
+        }
+    }
+
+    #[test]
+    fn nested_types_can_rename_inherited_parameters() {
+        let name = |path: &str, generics: &[&str]| TypeName {
+            path: path.into(),
+            generics: generics.iter().map(|s| s.to_string()).collect(),
+            cs_name: String::new(),
+            cs_lookup: Default::default(),
+            impl_feature: String::new(),
+            def_feature: String::new(),
+            is_reference: true,
+            is_interface: false,
+            is_hidden: false,
+        };
+        let nested = name("crate::Outer_1_Inner_1", &["_u1", "U"]);
+        let ty = nested.nested_in(&name("crate::Outer_1", &["T"]));
+        assert_eq!(ty.to_string(), "crate::Outer_1_Inner_1<T, U>");
     }
 
     #[test]

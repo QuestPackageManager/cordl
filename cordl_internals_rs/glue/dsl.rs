@@ -171,7 +171,13 @@ macro_rules! cordl_define {
 /// public fields can be written as a literal.
 macro_rules! cordl_layout {
     (struct [] $name:ident [packed = $packed:literal] { $($fields:tt)* }) => {
-        cordl_packed! { $name $packed { $($fields)* } }
+        cordl_packed! { [] $name $packed { $($fields)* } }
+    };
+    (struct [$($g:ident),+] $name:ident [packed = $packed:literal] { $($fields:tt)* }) => {
+        cordl_packed! { [$($g),+] $name $packed {
+            $($fields)*
+            __cordl_phantom: ::std::marker::PhantomData<($($g,)+)>,
+        } }
     };
     (struct $generics:tt $name:ident [default = zeroed] $fields:tt) => {
         cordl_layout! { zeroed_struct $generics $name [] $fields }
@@ -222,14 +228,16 @@ macro_rules! cordl_layout {
 /// A struct with a `Pack`. The usual derives take references to the fields,
 /// which a packed struct can't give, so these copy each field out first.
 macro_rules! cordl_packed {
-    ($name:ident $packed:literal { $($vis:vis $field:ident : $ty:ty),* $(,)? }) => {
+    ([$($g:ident),*] $name:ident $packed:literal {
+        $($vis:vis $field:ident : $ty:ty),* $(,)?
+    }) => {
         #[cfg_attr(feature = "derive_Default", derive(Default))]
         #[repr(C, packed($packed))]
-        pub struct $name {
+        pub struct $name<$($g: ::libil2cpp::Type),*> {
             $($vis $field: $ty,)*
         }
         #[cfg(feature = "derive_Debug")]
-        impl ::std::fmt::Debug for $name {
+        impl<$($g: ::libil2cpp::Type + ::std::fmt::Debug),*> ::std::fmt::Debug for $name<$($g),*> {
             fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
                 f.debug_struct(::std::stringify!($name))
                     $(.field(::std::stringify!($field), &cordl_read_field!(self.$field)))*
@@ -237,14 +245,14 @@ macro_rules! cordl_packed {
             }
         }
         #[cfg(feature = "derive_Clone")]
-        impl ::std::clone::Clone for $name {
+        impl<$($g: ::libil2cpp::Type + ::std::clone::Clone),*> ::std::clone::Clone for $name<$($g),*> {
             fn clone(&self) -> Self {
                 // SAFETY: C# structs are plain data, which it copies the same way.
                 unsafe { ::std::ptr::read(self) }
             }
         }
         #[cfg(feature = "derive_PartialEq")]
-        impl ::std::cmp::PartialEq for $name {
+        impl<$($g: ::libil2cpp::Type + ::std::cmp::PartialEq),*> ::std::cmp::PartialEq for $name<$($g),*> {
             fn eq(&self, other: &Self) -> bool {
                 true $(&& cordl_read_field!(self.$field) == cordl_read_field!(other.$field))*
             }
