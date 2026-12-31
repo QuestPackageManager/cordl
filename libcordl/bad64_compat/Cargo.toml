@@ -1,0 +1,11 @@
+# Replaces bad64 0.6, which brocolib's v29 branch uses, with the 0.12 of the
+# others. Both versions contain a C library with the same symbols, so linking the
+# two into cordl would make one of them call the other's functions.
+# This can go once that branch uses bad64 0.12.
+[package]
+name = "bad64"
+version = "0.6.0"
+edition = "2024"
+
+[dependencies]
+bad64_0_12 = { package = "bad64", version = "0.12" }

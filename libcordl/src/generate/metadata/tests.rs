@@ -6,7 +6,7 @@ use super::*;
 use common::fixtures;
 use crate::generate::{offsets, type_extensions::TypeDefinitionExtensions};
 
-#[path = "../../../tests/common/mod.rs"]
+#[path = "../../../../tests/common/mod.rs"]
 mod common;
 
 fn find_type(parsed: &brocolib::Metadata, namespace: &str, name: &str) -> TypeDefinitionIndex {

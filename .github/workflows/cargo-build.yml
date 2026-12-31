@@ -18,6 +18,7 @@ jobs:
       matrix:
         il2cpp: [il2cpp_v31, il2cpp_v39]
     env:
+      IL2CPP: ${{ matrix.il2cpp }}
       FEATURES: --no-default-features --features cpp,json,rust,${{ matrix.il2cpp }}
 
     steps:
@@ -45,4 +46,8 @@ jobs:
     - name: Build
       run: cargo build --verbose $FEATURES
     - name: Run tests
-      run: cargo test --verbose $FEATURES
+      run: cargo test --verbose -p cordl -p libcordl_${IL2CPP#il2cpp_} $FEATURES
+    # Also the only check of v29, which has no test games.
+    - name: Build with every IL2CPP version
+      if: matrix.il2cpp == 'il2cpp_v39'
+      run: cargo build --verbose

@@ -28,9 +28,9 @@ use super::{
     names::{TypeNames, ident},
 };
 
-const TYPES: &str = include_str!("../../../cordl_internals_rs/layout_types.txt");
-const CARGO: &str = include_str!("../../../cordl_internals_rs/layout_tests/Cargo_template.toml");
-const LIB: &str = include_str!("../../../cordl_internals_rs/layout_tests/src/lib.rs");
+const TYPES: &str = include_str!("../../../../cordl_internals_rs/layout_types.txt");
+const CARGO: &str = include_str!("../../../../cordl_internals_rs/layout_tests/Cargo_template.toml");
+const LIB: &str = include_str!("../../../../cordl_internals_rs/layout_tests/src/lib.rs");
 
 struct WrittenTest {
     path: &'static str,
@@ -45,13 +45,13 @@ struct WrittenTest {
 const WRITTEN_TESTS: [WrittenTest; 6] = [
     WrittenTest {
         path: "tests/explicit_layout.rs",
-        contents: include_str!("../../../cordl_internals_rs/layout_tests/tests/explicit_layout.rs"),
+        contents: include_str!("../../../../cordl_internals_rs/layout_tests/tests/explicit_layout.rs"),
         needs: &[("cordl_class_UnityEngine+Color32", &[])],
         is_clang_only: false,
     },
     WrittenTest {
         path: "tests/enums.rs",
-        contents: include_str!("../../../cordl_internals_rs/layout_tests/tests/enums.rs"),
+        contents: include_str!("../../../../cordl_internals_rs/layout_tests/tests/enums.rs"),
         needs: &[
             ("cordl_class_System+DayOfWeek", &[]),
             ("cordl_class_UnityEngine+KeyCode", &[]),
@@ -60,7 +60,7 @@ const WRITTEN_TESTS: [WrittenTest; 6] = [
     },
     WrittenTest {
         path: "tests/generics.rs",
-        contents: include_str!("../../../cordl_internals_rs/layout_tests/tests/generics.rs"),
+        contents: include_str!("../../../../cordl_internals_rs/layout_tests/tests/generics.rs"),
         needs: &[
             ("cordl_class_System+Collections+Generic+KeyValuePair_2", &[]),
             ("cordl_class_System+Collections+Generic+List_1", &[]),
@@ -70,13 +70,13 @@ const WRITTEN_TESTS: [WrittenTest; 6] = [
     },
     WrittenTest {
         path: "tests/inheritance.rs",
-        contents: include_str!("../../../cordl_internals_rs/layout_tests/tests/inheritance.rs"),
+        contents: include_str!("../../../../cordl_internals_rs/layout_tests/tests/inheritance.rs"),
         needs: &[("cordl_class_UnityEngine+UI+Image", &[])],
         is_clang_only: false,
     },
     WrittenTest {
         path: "tests/popup_field.rs",
-        contents: include_str!("../../../cordl_internals_rs/layout_tests/tests/popup_field.rs"),
+        contents: include_str!("../../../../cordl_internals_rs/layout_tests/tests/popup_field.rs"),
         needs: &[
             ("cordl_class_System+Collections+Generic+KeyValuePair_2", &[]),
             ("cordl_class_UnityEngine+UIElements+BasePopupField_2", &["m_AutoCloseMenu"]),
@@ -86,7 +86,7 @@ const WRITTEN_TESTS: [WrittenTest; 6] = [
     },
     WrittenTest {
         path: "tests/unwrap_promise.rs",
-        contents: include_str!("../../../cordl_internals_rs/layout_tests/tests/unwrap_promise.rs"),
+        contents: include_str!("../../../../cordl_internals_rs/layout_tests/tests/unwrap_promise.rs"),
         needs: &[
             ("cordl_class_System+Collections+Generic+KeyValuePair_2", &[]),
             ("cordl_class_System+Threading+Tasks+UnwrapPromise_1", &[]),

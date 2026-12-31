@@ -3,7 +3,7 @@
 //! ```sh
 //! git submodule update --init
 //! cargo test
-//! cargo test --no-default-features --features cpp,json,rust,il2cpp_v31
+//! cargo test --no-default-features --features cpp,json,rust,il2cpp_v31 # only v31
 //! ```
 
 mod common;

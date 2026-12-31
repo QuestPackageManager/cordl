@@ -1,71 +1,37 @@
 [package]
 name = "cordl"
-author = "Sc2ad"
-version = "0.1.0"
+authors = ["Sc2ad", "Fernthedev", "RedBrumbler", "kodenamekrak", "Metalit"]
+version = "1.0.0"
 edition = "2024"
 
+[workspace]
+members = ["libcordl/v*"]
+# Where cordl generates crates, which aren't part of this workspace.
+exclude = ["codegen-rs", "games", "ps4", "target"]
 
 [features]
-default = ["il2cpp_v39", "json", "rust", "cpp"]
-il2cpp_v39 = ["brocolib_il2cpp_v39"]
-il2cpp_v31 = ["brocolib_il2cpp_v31"]
-il2cpp_v29 = ["brocolib_il2cpp_v29"]
-json = ["dep:serde_json", "dep:serde"]
-rust = ["dep:ahash"]
-cpp = []
-
-
-# Alias a second version of the dependency with a different package name
-# TODO: point back at Stackdoubleflow's brocolib `il2cpp_v39` branch, once
-# https://github.com/Fernthedev/brocolib/tree/fix/v39-compact-indices (reading
-# the v39 tables of type indices with their compact width) is merged into it.
-# [dependencies.brocolib_il2cpp_v39]
-# git = "https://github.com/Stackdoubleflow/brocolib.git"
-# branch = "il2cpp_v39"
-# optional = true
-# package = "brocolib"
-[dependencies.brocolib_il2cpp_v39]
-git = "https://github.com/Fernthedev/brocolib.git"
-branch = "fix/v39-compact-indices"
-optional = true
-package = "brocolib"
-
-[dependencies.brocolib_il2cpp_v31]
-git = "https://github.com/Stackdoubleflow/brocolib.git"
-branch = "il2cpp_v31"
-optional = true
-package = "brocolib"
-
-[dependencies.brocolib_il2cpp_v29]
-git = "https://github.com/Stackdoubleflow/brocolib.git"
-branch = "il2cpp_v29"
-optional = true
-package = "brocolib"
+default = ["il2cpp_v29", "il2cpp_v31", "il2cpp_v39", "json", "rust", "cpp"]
+# The IL2CPP versions to support, at least one
+il2cpp_v39 = ["dep:libcordl_v39"]
+il2cpp_v31 = ["dep:libcordl_v31"]
+il2cpp_v29 = ["dep:libcordl_v29"]
+# The backends
+json = ["libcordl_v29?/json", "libcordl_v31?/json", "libcordl_v39?/json"]
+rust = ["libcordl_v29?/rust", "libcordl_v31?/rust", "libcordl_v39?/rust"]
+cpp = ["libcordl_v29?/cpp", "libcordl_v31?/cpp", "libcordl_v39?/cpp"]
 
 [dependencies]
+libcordl_v29 = { path = "libcordl/v29", optional = true }
+libcordl_v31 = { path = "libcordl/v31", optional = true }
+libcordl_v39 = { path = "libcordl/v39", optional = true }
 clap = { version = "4", features = ["derive"] }
-indent_write = { version = "*" }
 color-eyre = "0.6"
-itertools = "0.14"
-bytes = "*"
-byteorder = "1"
-topological-sort = "0.2"
-fs_extra = "*"
-include_dir= "*"
-
-# utils
-pathdiff = "0.2"
-walkdir = "2"
 log = "0.4.20"
 pretty_env_logger = "0.5.0"
-rayon = "1.8"
-filesize = "0.2.0"
-serde = { version = "1.0", features = ["derive"], optional = true }
-serde_json = {version = "1.0", optional = true }
-bitflags = "2"
 
-# Rust backend
-ahash = { version = "0.8", optional = true }
+# Cargo only reads this from the root. See libcordl/bad64_compat/Cargo.toml.
+[patch.crates-io]
+bad64 = { path = "libcordl/bad64_compat" }
 
 [profiles.release]
 opt-level = 3

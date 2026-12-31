@@ -1,0 +1,47 @@
+# libcordl for IL2CPP v31. Cargo doesn't let cordl depend on one package several
+# times with different features, so each version needs its own.
+[package]
+name = "libcordl_v31"
+version = "0.1.0"
+edition = "2024"
+build = "../build.rs"
+
+[lib]
+path = "../src/lib.rs"
+# The code in the doc comments shows what cordl generates or is only an excerpt.
+doctest = false
+
+[features]
+default = ["il2cpp_v31"]
+il2cpp_v31 = []
+json = ["dep:serde_json", "dep:serde"]
+rust = ["dep:ahash"]
+cpp = []
+
+[lints.rust]
+# The source also checks for the features of the other versions.
+unexpected_cfgs = "allow"
+
+[dependencies]
+indent_write = "*"
+color-eyre = "0.6"
+itertools = "0.14"
+bytes = "*"
+byteorder = "1"
+topological-sort = "0.2"
+fs_extra = "*"
+include_dir = "*"
+pathdiff = "0.2"
+walkdir = "2"
+log = "0.4.20"
+rayon = "1.8"
+filesize = "0.2.0"
+serde = { version = "1.0", features = ["derive"], optional = true }
+serde_json = { version = "1.0", optional = true }
+bitflags = "2"
+ahash = { version = "0.8", optional = true }
+
+[dependencies.brocolib_il2cpp_v31]
+git = "https://github.com/Stackdoubleflow/brocolib.git"
+branch = "il2cpp_v31"
+package = "brocolib"

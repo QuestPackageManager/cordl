@@ -97,9 +97,9 @@
       },
       "args": [
         "--metadata",
-        "./games/bs_apk/1.45.0_26420/global-metadata.dat",
+        "./games/bs_apk/1.47.0_38915/global-metadata.dat",
         "--libil2cpp",
-        "./games/bs_apk/1.45.0_26420/libil2cpp.so",
+        "./games/bs_apk/1.47.0_38915/libil2cpp.so",
         "cpp",
         "--format"
       ],
@@ -150,17 +150,18 @@
     {
       "type": "lldb",
       "request": "launch",
-      "name": "Debug unit tests in executable 'cordl'",
+      "name": "Debug unit tests in executable 'libcordl'",
       "cargo": {
         "args": [
           "test",
           "--no-run",
-          "--bin=cordl",
-          "--package=cordl"
+          "--lib",
+          "--package=libcordl_v39",
+          "--features=cpp,json,rust"
         ],
         "filter": {
-          "name": "cordl",
-          "kind": "bin"
+          "name": "libcordl_v39",
+          "kind": "lib"
         }
       },
       "args": [],

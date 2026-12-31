@@ -17,27 +17,27 @@ use super::{model::RustType, names::namespace_feature};
 const STATIC_FILES: [(&str, &str); 5] = [
     (
         "rust-toolchain.toml",
-        include_str!("../../../cordl_internals_rs/rust-toolchain.toml"),
+        include_str!("../../../../cordl_internals_rs/rust-toolchain.toml"),
     ),
     (
         "src/__cordl/mod.rs",
-        include_str!("../../../cordl_internals_rs/glue/mod.rs"),
+        include_str!("../../../../cordl_internals_rs/glue/mod.rs"),
     ),
     (
         "src/__cordl/dsl.rs",
-        include_str!("../../../cordl_internals_rs/glue/dsl.rs"),
+        include_str!("../../../../cordl_internals_rs/glue/dsl.rs"),
     ),
     (
         "src/__cordl/dev.rs",
-        include_str!("../../../cordl_internals_rs/glue/dev.rs"),
+        include_str!("../../../../cordl_internals_rs/glue/dev.rs"),
     ),
     (
         "src/__cordl/release.rs",
-        include_str!("../../../cordl_internals_rs/glue/release.rs"),
+        include_str!("../../../../cordl_internals_rs/glue/release.rs"),
     ),
 ];
-const LIB: &str = include_str!("../../../cordl_internals_rs/lib_template.rs");
-const CARGO: &str = include_str!("../../../cordl_internals_rs/Cargo_template.toml");
+const LIB: &str = include_str!("../../../../cordl_internals_rs/lib_template.rs");
+const CARGO: &str = include_str!("../../../../cordl_internals_rs/Cargo_template.toml");
 
 /// What the crate needs of `libil2cpp`: only the version, if possible.
 #[cfg(feature = "il2cpp_v39")]

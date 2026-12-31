@@ -7,13 +7,14 @@ use std::{
 };
 
 /// Every Unity version there is a project for, in `tests/binaries/`.
-#[cfg(feature = "il2cpp_v39")]
-pub const UNITY_VERSIONS: &[&str] = &["il2cpp_v39/unity-6000.3.21f1"];
-#[cfg(feature = "il2cpp_v31")]
-pub const UNITY_VERSIONS: &[&str] =
-    &["il2cpp_v31/unity-2022.3.33f1", "il2cpp_v31/unity-6000.0.65f1"];
-#[cfg(feature = "il2cpp_v29")]
-pub const UNITY_VERSIONS: &[&str] = &[];
+pub const UNITY_VERSIONS: &[&str] = &[
+    #[cfg(feature = "il2cpp_v31")]
+    "il2cpp_v31/unity-2022.3.33f1",
+    #[cfg(feature = "il2cpp_v31")]
+    "il2cpp_v31/unity-6000.0.65f1",
+    #[cfg(feature = "il2cpp_v39")]
+    "il2cpp_v39/unity-6000.3.21f1",
+];
 
 /// The systems each project is built for, and the name of its library there.
 pub const PLATFORMS: [(&str, &str); 3] = [
@@ -31,7 +32,12 @@ pub struct Fixture {
 
 /// Every Unity version on every platform.
 pub fn fixtures() -> impl Iterator<Item = Fixture> {
-    let binaries = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/binaries");
+    // libcordl's packages use this too, from their own directories.
+    let binaries = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .map(|directory| directory.join("tests/binaries"))
+        .find(|binaries| binaries.is_dir())
+        .expect("tests/binaries is missing");
     let projects = UNITY_VERSIONS
         .iter()
         .flat_map(|version| PLATFORMS.map(|(os, library)| (format!("{version}/{os}"), library)));
